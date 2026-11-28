@@ -72,6 +72,19 @@ def _is_var(node: Any) -> bool:
     return isinstance(node, tuple) and len(node) == 2 and node[0] == "var"
 
 
+_OP_ALIASES: dict[str, str] = {
+    "===": "==",
+    "!==": "!=",
+    "is": "==",
+    "is not": "!=",
+    "&&": "and",
+    "||": "or",
+    "!": "not",
+}
+
+_LENGTH_CALLS = frozenset({"len", "count", "size", "length"})
+
+
 def _canonicalize_raw(node: Any) -> tuple:
     """Lower adapter tuple variations into a uniform internal tuple AST."""
     if isinstance(node, str):
@@ -81,7 +94,7 @@ def _canonicalize_raw(node: Any) -> tuple:
     if not isinstance(node, tuple) or len(node) == 0:
         return ("opaque", repr(node))
 
-    tag = node[0]
+    tag = _OP_ALIASES.get(str(node[0]), node[0])
     if tag in ("var", "name", "id") and len(node) == 2:
         return ("var", str(node[1]))
 
@@ -101,8 +114,18 @@ def _canonicalize_raw(node: Any) -> tuple:
     if tag == "not" and len(node) == 2:
         return ("not", _canonicalize_raw(node[1]))
 
+    if tag == "unary" and len(node) == 3 and _OP_ALIASES.get(str(node[1]), node[1]) == "not":
+        return ("not", _canonicalize_raw(node[2]))
+
     if tag in ("and", "or"):
         return (tag, *(_canonicalize_raw(child) for child in node[1:]))
+
+    if tag in ("binop", "binary") and len(node) >= 4:
+        op_norm = _OP_ALIASES.get(str(node[1]), str(node[1]))
+        if op_norm in ("and", "or"):
+            return (op_norm, *(_canonicalize_raw(c) for c in node[2:]))
+        if op_norm in COMPARE_OPS and len(node) == 4:
+            return ("cmp", op_norm, _canonicalize_raw(node[2]), _canonicalize_raw(node[3]))
 
     if tag in ("ite", "if", "ternary") and len(node) == 4:
         cond = _canonicalize_raw(node[1])
@@ -132,7 +155,8 @@ def _canonicalize_raw(node: Any) -> tuple:
         return (op_name, _canonicalize_raw(node[1]), _canonicalize_raw(node[2]))
 
     if tag in ("cmp", "compare") and len(node) == 4:
-        return ("cmp", str(node[1]), _canonicalize_raw(node[2]), _canonicalize_raw(node[3]))
+        cmp_op = _OP_ALIASES.get(str(node[1]), str(node[1]))
+        return ("cmp", cmp_op, _canonicalize_raw(node[2]), _canonicalize_raw(node[3]))
 
     if tag in COMPARE_OPS and len(node) == 3:
         return ("cmp", str(tag), _canonicalize_raw(node[1]), _canonicalize_raw(node[2]))
@@ -514,6 +538,8 @@ def _accesses_member_of(node: tuple, target: tuple) -> bool:
         return _accesses_member_of(node[1], target)
     if tag == "call":
         fn = node[1]
+        if isinstance(fn, str) and fn in _LENGTH_CALLS and any(a == target for a in node[2:]):
+            return True
         if isinstance(fn, tuple) and _accesses_member_of(fn, target):
             return True
         return any(_accesses_member_of(a, target) for a in node[2:])
@@ -521,8 +547,35 @@ def _accesses_member_of(node: tuple, target: tuple) -> bool:
         return _accesses_member_of(node[1], target)
     if tag in ("and", "or"):
         return any(_accesses_member_of(c, target) for c in node[1:])
+    if tag in ("add", "sub"):
+        return _accesses_member_of(node[1], target) or _accesses_member_of(node[2], target)
     if tag == "cmp":
         return _accesses_member_of(node[2], target) or _accesses_member_of(node[3], target)
+    return False
+
+
+def has_domain_anchor(node: tuple) -> bool:
+    """Return True if `node` references at least one domain symbol (attribute, call,
+    or non-null/non-bool literal).
+
+    Filters generic boilerplate like `if a is None and b is None:` or `if not a and not b:`
+    that otherwise floods real codebases with false positives after variable alpha-renaming.
+    """
+    if not node:
+        return False
+    tag = node[0]
+    if tag in ("attr", "call"):
+        return True
+    if tag == "lit":
+        return node[1] in ("int", "float", "str")
+    if tag == "not":
+        return has_domain_anchor(node[1])
+    if tag in ("and", "or"):
+        return any(has_domain_anchor(c) for c in node[1:])
+    if tag in ("add", "sub"):
+        return has_domain_anchor(node[1]) or has_domain_anchor(node[2])
+    if tag == "cmp":
+        return has_domain_anchor(node[2]) or has_domain_anchor(node[3])
     return False
 
 

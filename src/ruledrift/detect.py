@@ -21,7 +21,7 @@ from typing import Iterable, Sequence
 from . import risk as risk_mod
 from .hints import build_hint
 from .model import RISK_ORDER, Finding, Fragment
-from .normalize import count_terms, normalize, render_tree
+from .normalize import count_terms, has_domain_anchor, normalize, render_tree
 from .prover import SemanticFingerprint, semantic_compare, semantic_fingerprint
 
 
@@ -219,11 +219,13 @@ def detect(
     ignored_ids: set[str] | frozenset[str] = frozenset(),
 ) -> list[Finding]:
     """Group duplicates (RD001) and find drift (RD002). Stage 1 (A2), stage 2 (A3, A4), stage 3 (A5, A6)."""
-    # 1. Normalize and filter by min_terms (applied last per Plan L141)
+    # 1. Normalize and filter by min_terms (applied last per Plan L141) and domain anchor (A7)
     eligible: list[_NormItem] = []
     for frag in fragments:
         norm_tree = normalize(frag)
         if not norm_tree or count_terms(norm_tree) < min_terms:
+            continue
+        if not has_domain_anchor(norm_tree):
             continue
         canonical = render_tree(norm_tree)
         sem_fp = semantic_fingerprint(norm_tree)

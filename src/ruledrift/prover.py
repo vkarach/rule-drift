@@ -26,7 +26,7 @@ from itertools import product
 from .normalize import render_tree
 
 MAX_BOOL_ATOMS = 8
-MAX_THEORY_CELLS = 64
+MAX_THEORY_CELLS = 128
 
 
 @dataclass(frozen=True)
