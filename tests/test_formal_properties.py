@@ -232,3 +232,66 @@ def test_a7_false_positive_filters_and_js_operator_aliases():
     findings = detect([_frag("portal.js", 1, js_style), _frag("api.py", 1, py_style)])
     assert len(findings) == 1
     assert findings[0].rule == "RD001"
+
+
+def test_a7_self_vs_other_opposite_comparators_not_merged_and_same_language_only():
+    # Real-world A7 discovery from `packaging/_ranges.py`:
+    # `__lt__`: self.inclusive and not other.inclusive
+    # `__gt__`: other.inclusive and not self.inclusive
+    lt_frag = Fragment(
+        language="python",
+        loc=Location("ranges.py", 10, 10),
+        span=(100, 140),
+        symbol="__lt__",
+        form="accept",
+        tree=("and", ("attr", "$0", "inclusive"), ("not", ("attr", "$1", "inclusive"))),
+        bindings=(("$0", "self"), ("$1", "other")),
+        text="self.inclusive and not other.inclusive",
+    )
+    gt_frag = Fragment(
+        language="python",
+        loc=Location("ranges.py", 20, 20),
+        span=(200, 240),
+        symbol="__gt__",
+        form="accept",
+        tree=("and", ("attr", "$0", "inclusive"), ("not", ("attr", "$1", "inclusive"))),
+        bindings=(("$0", "other"), ("$1", "self")),
+        text="other.inclusive and not self.inclusive",
+    )
+    assert detect([lt_frag, gt_frag]) == []
+
+    # Single-variable method using `self` STILL matches standalone function using `order`!
+    method_frag = Fragment(
+        language="python",
+        loc=Location("a.py", 1, 1),
+        span=(0, 20),
+        symbol="can_dispatch",
+        form="accept",
+        tree=("and", ("attr", "$0", "ready"), ("not", ("attr", "$0", "hold"))),
+        bindings=(("$0", "self"),),
+        text="self.ready and not self.hold",
+    )
+    fn_frag = Fragment(
+        language="python",
+        loc=Location("b.py", 1, 1),
+        span=(0, 20),
+        symbol="check",
+        form="accept",
+        tree=("and", ("attr", "$0", "ready"), ("not", ("attr", "$0", "hold"))),
+        bindings=(("$0", "order"),),
+        text="order.ready and not order.hold",
+    )
+    assert len(detect([method_frag, fn_frag])) == 1
+
+    # Strict plan rule (Not doing: matching rules across different languages)
+    js_frag = Fragment(
+        language="javascript",
+        loc=Location("b.js", 1, 1),
+        span=(0, 20),
+        symbol="check",
+        form="accept",
+        tree=("and", ("attr", "$0", "ready"), ("not", ("attr", "$0", "hold"))),
+        bindings=(("$0", "order"),),
+        text="order.ready && !order.hold",
+    )
+    assert detect([fn_frag, js_frag]) == []

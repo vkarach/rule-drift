@@ -873,8 +873,20 @@ def _rename_and_sort(node: tuple, mapping: dict[str, str]) -> tuple:
     return node
 
 
-def _canonicalize_vars_and_sort(node: tuple) -> tuple:
-    """Order-independent canonical alpha-renaming ($0, $1, ...) and operand sorting."""
+_RECEIVER_NAMES = frozenset({"self", "this"})
+
+
+def _canonicalize_vars_and_sort(
+    node: tuple,
+    receiver_vars: frozenset[str] = frozenset(),
+) -> tuple:
+    """Order-independent canonical alpha-renaming ($0, $1, ...) and operand sorting.
+
+    When 2+ distinct local variables appear and one is a method receiver (`self`/`this`),
+    pin it to `$self` so opposite binary comparators (`self.x && !other.x` vs
+    `other.x && !self.x`) are never falsely merged (A7). Single-variable rules still
+    normalize to `$0` so `self.ready && !self.hold` matches `order.ready && !order.hold`.
+    """
     found: set[str] = set()
     _collect_vars(node, found)
     if not found:
@@ -884,8 +896,23 @@ def _canonicalize_vars_and_sort(node: tuple) -> tuple:
         only = next(iter(found))
         return _rename_and_sort(node, {only: "$0"})
 
-    sig_groups: dict[tuple[str, ...], list[str]] = {}
+    pinned: dict[str, str] = {}
+    free_vars: list[str] = []
     for var_name in sorted(found):
+        if var_name in receiver_vars:
+            pinned[var_name] = "$self"
+        else:
+            free_vars.append(var_name)
+
+    if not free_vars:
+        return _rename_and_sort(node, pinned)
+
+    if len(free_vars) == 1:
+        mapping = {**pinned, free_vars[0]: "$0"}
+        return _rename_and_sort(node, mapping)
+
+    sig_groups: dict[tuple[str, ...], list[str]] = {}
+    for var_name in free_vars:
         ctx: list[str] = []
         _var_contexts(node, var_name, "", ctx)
         sig = tuple(sorted(ctx))
@@ -894,10 +921,10 @@ def _canonicalize_vars_and_sort(node: tuple) -> tuple:
     ordered_groups = [sig_groups[sig] for sig in sorted(sig_groups)]
 
     if all(len(g) == 1 for g in ordered_groups):
-        mapping = {g[0]: f"${idx}" for idx, g in enumerate(ordered_groups)}
+        mapping = {**pinned, **{g[0]: f"${idx}" for idx, g in enumerate(ordered_groups)}}
         return _rename_and_sort(node, mapping)
 
-    if len(found) <= 4:
+    if len(free_vars) <= 4:
         best_tree: tuple | None = None
         best_str: str | None = None
 
@@ -917,11 +944,11 @@ def _canonicalize_vars_and_sort(node: tuple) -> tuple:
                     next_map[var_name] = f"${slot + offset}"
                 _search(group_idx + 1, slot + len(grp), next_map)
 
-        _search(0, 0, {})
+        _search(0, 0, dict(pinned))
         assert best_tree is not None
         return best_tree
 
-    mapping: dict[str, str] = {}
+    mapping = dict(pinned)
     slot = 0
     for grp in ordered_groups:
         for var_name in sorted(grp):
@@ -942,7 +969,12 @@ def count_terms(node: tuple) -> int:
     return 1
 
 
-def normalize_tree(tree: tuple, *, form: str = "accept") -> tuple:
+def normalize_tree(
+    tree: tuple,
+    *,
+    form: str = "accept",
+    bindings: tuple[tuple[str, str], ...] = (),
+) -> tuple:
     """Normalize a raw condition tuple tree into canonical algebraic NNF form."""
     if not tree:
         return ()
@@ -955,10 +987,13 @@ def normalize_tree(tree: tuple, *, form: str = "accept") -> tuple:
     node = _simplify_boolean(node)
     node = _drop_existence_checks(node)
     node = _simplify_boolean(node)
-    node = _canonicalize_vars_and_sort(node)
+    receiver_vars = frozenset(
+        placeholder for placeholder, local_name in bindings if local_name in _RECEIVER_NAMES
+    ) | _RECEIVER_NAMES
+    node = _canonicalize_vars_and_sort(node, receiver_vars=receiver_vars)
     return node
 
 
 def normalize(fragment: Fragment) -> tuple:
     """Canonical form: placeholders for local names, sorted operands. Stage 1 (A1)."""
-    return normalize_tree(fragment.tree, form=fragment.form)
+    return normalize_tree(fragment.tree, form=fragment.form, bindings=fragment.bindings)

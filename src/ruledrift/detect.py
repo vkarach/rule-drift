@@ -36,6 +36,7 @@ class _NormItem:
 
 @dataclass(frozen=True)
 class _EquivClass:
+    language: str
     group_key: str
     canonical: str
     tree: tuple
@@ -247,18 +248,19 @@ def detect(
     if not eligible:
         return []
 
-    # 2. Group semantically identical expressions (O(1) by canonical semantic fingerprint!)
-    by_key: dict[str, list[_NormItem]] = {}
+    # 2. Group semantically identical expressions per language (Plan L31: no cross-language matching)
+    by_key: dict[tuple[str, str], list[_NormItem]] = {}
     for item in eligible:
-        by_key.setdefault(item.sem_key, []).append(item)
+        by_key.setdefault((item.fragment.language, item.sem_key), []).append(item)
 
     classes: list[_EquivClass] = []
-    for gkey in sorted(by_key):
-        members = tuple(sorted(by_key[gkey], key=lambda m: _frag_sort_key(m.fragment)))
+    for lang, gkey in sorted(by_key):
+        members = tuple(sorted(by_key[(lang, gkey)], key=lambda m: _frag_sort_key(m.fragment)))
         # Pick the shortest canonical tree as clean representative (e.g. flat over expanded)
         rep = min(members, key=lambda m: (len(m.canonical), m.canonical))
         classes.append(
             _EquivClass(
+                language=lang,
                 group_key=gkey,
                 canonical=rep.canonical,
                 tree=rep.norm_tree,
@@ -268,12 +270,14 @@ def detect(
             )
         )
 
-    # 3. Connect drifted equivalence classes
+    # 3. Connect drifted equivalence classes within the same language
     uf = _UnionFind(len(classes))
     edge_diffs: dict[tuple[int, int], str] = {}
     edge_pairs: dict[tuple[int, int], tuple[tuple, tuple]] = {}
     for i in range(len(classes)):
         for j in range(i + 1, len(classes)):
+            if classes[i].language != classes[j].language:
+                continue
             drift = _pair_drift(classes[i], classes[j])
             if drift is not None:
                 uf.union(i, j)
