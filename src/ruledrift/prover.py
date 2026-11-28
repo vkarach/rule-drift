@@ -21,12 +21,19 @@ Key capabilities (zero external dependencies, <1ms per rule):
 from __future__ import annotations
 
 from dataclasses import dataclass
+from decimal import Decimal, localcontext
+from fractions import Fraction
 from itertools import product
+from math import floor, prod
+from typing import Mapping
 
 from .normalize import render_tree
 
 MAX_BOOL_ATOMS = 8
 MAX_THEORY_CELLS = 128
+
+# int and float stay as written; Fraction only where no float lies strictly inside a gap
+Number = int | float | Fraction
 
 
 @dataclass(frozen=True)
@@ -34,7 +41,7 @@ class SemanticFingerprint:
     """Canonical semantic identity of a normalized condition tree."""
 
     bool_atoms: tuple[tuple, ...]
-    num_thresholds: tuple[tuple[tuple, tuple[float, ...]], ...]
+    num_thresholds: tuple[tuple[tuple, tuple[Number, ...]], ...]
     enum_literals: tuple[tuple[tuple, tuple[tuple, ...]], ...]
     rel_pairs: tuple[tuple[tuple, tuple], ...]
     truth_vector: tuple[int, ...]  # one bitmask (over bool_atoms) per theory cell
@@ -91,8 +98,30 @@ class SemanticDiff:
         return self.counterexample.split(" -> ", 1)[0]
 
 
-def _fmt_num(val: float) -> str:
-    return str(int(val)) if float(val).is_integer() else f"{val:g}"
+def _fmt_num(val: Number) -> str:
+    if val == int(val):
+        return str(int(val))
+    if isinstance(val, Fraction):
+        with localcontext() as context:
+            context.prec = len(str(val.numerator)) + val.denominator.bit_length()
+            return str(Decimal(val.numerator) / Decimal(val.denominator))
+    return repr(val)
+
+
+def _shift(val: Number, step: int) -> Number:
+    return (int(val) if val == int(val) else val) + step
+
+
+def _between(lo: Number, hi: Number) -> Number:
+    whole = floor(lo) + 1
+    if whole < hi:
+        return whole
+    exact = (Fraction(lo) + Fraction(hi)) / 2
+    try:
+        approx = float(exact)
+    except OverflowError:
+        return exact
+    return approx if lo < approx < hi else exact
 
 
 def _is_num_lit(node: tuple) -> bool:
@@ -107,7 +136,7 @@ _NULL = ("lit", "null", None)
 _UNDEFINED = ("lit", "undefined", None)
 
 
-def _eval_num_cmp(op: str, x: float, rhs: float) -> bool:
+def _eval_num_cmp(op: str, x: Number, rhs: Number) -> bool:
     if op == "==":
         return x == rhs
     if op == "!=":
@@ -125,13 +154,13 @@ def _eval_num_cmp(op: str, x: float, rhs: float) -> bool:
 
 def _eval_rel_cmp(op: str, sign: int) -> bool:
     """Evaluate `lhs <op> rhs` given trichotomy sign in {-1 (<), 0 (==), +1 (>)}."""
-    return _eval_num_cmp(op, float(sign), 0.0)
+    return _eval_num_cmp(op, sign, 0)
 
 
 def _collect_signature(
     node: tuple,
     bool_atoms: set[tuple],
-    num_vars: dict[tuple, set[float]],
+    num_vars: dict[tuple, set[Number]],
     enum_vars: dict[tuple, set[tuple]],
     rel_pairs: set[tuple[tuple, tuple]],
 ) -> None:
@@ -156,7 +185,7 @@ def _collect_signature(
     if tag == "cmp":
         op, lhs, rhs = node[1], node[2], node[3]
         if _is_num_lit(rhs):
-            num_vars.setdefault(lhs, set()).add(float(rhs[2]))
+            num_vars.setdefault(lhs, set()).add(rhs[2])
             return
         if op in ("==", "!=") and _is_eq_lit(rhs):
             enum_vars.setdefault(lhs, set()).add(rhs)
@@ -169,24 +198,19 @@ def _collect_signature(
     bool_atoms.add(node)
 
 
-def _numeric_cells(thresholds: list[float]) -> list[tuple[float, str]]:
+def _numeric_cells(thresholds: list[Number]) -> list[tuple[Number, str]]:
     """Return canonical sample points (2*q + 1 cells) partitioning R at `thresholds`."""
     if not thresholds:
         return [(0.0, "0")]
-    cells: list[tuple[float, str]] = []
-    below = thresholds[0] - 1.0
+    cells: list[tuple[Number, str]] = []
+    below = _shift(thresholds[0], -1)
     cells.append((below, _fmt_num(below)))
     for i, v in enumerate(thresholds):
         cells.append((v, _fmt_num(v)))
         if i + 1 < len(thresholds):
-            nxt = thresholds[i + 1]
-            int_cand = int(v) + 1
-            if v < int_cand < nxt:
-                mid = float(int_cand)
-            else:
-                mid = (v + nxt) / 2.0
+            mid = _between(v, thresholds[i + 1])
             cells.append((mid, _fmt_num(mid)))
-    above = thresholds[-1] + 1.0
+    above = _shift(thresholds[-1], 1)
     cells.append((above, _fmt_num(above)))
     return cells
 
@@ -197,9 +221,9 @@ def _enum_cells(literals: list[tuple]) -> list[tuple[tuple | None, str]]:
     return cells
 
 
-def _rel_cells(pair: tuple[tuple, tuple]) -> list[tuple[int, str]]:
-    l_s = render_tree(pair[0], human=True)
-    r_s = render_tree(pair[1], human=True)
+def _rel_cells(pair: tuple[tuple, tuple], names: Mapping[str, str] | None = None) -> list[tuple[int, str]]:
+    l_s = render_tree(pair[0], human=True, names=names)
+    r_s = render_tree(pair[1], human=True, names=names)
     return [
         (-1, f"{l_s} < {r_s}"),
         (0, f"{l_s} == {r_s}"),
@@ -226,7 +250,7 @@ def _eval_bitmask(
     bool_index: dict[tuple, int],
     var_masks: list[int],
     full_mask: int,
-    num_env: dict[tuple, float],
+    num_env: dict[tuple, Number],
     enum_env: dict[tuple, tuple | None],
     rel_env: dict[tuple[tuple, tuple], int],
 ) -> int:
@@ -256,7 +280,7 @@ def _eval_bitmask(
     if tag == "cmp":
         op, lhs, rhs = node[1], node[2], node[3]
         if _is_num_lit(rhs) and lhs in num_env:
-            return full_mask if _eval_num_cmp(op, num_env[lhs], float(rhs[2])) else 0
+            return full_mask if _eval_num_cmp(op, num_env[lhs], rhs[2]) else 0
         if op in ("==", "!=") and _is_eq_lit(rhs) and lhs in enum_env:
             eq = enum_env[lhs] == rhs
             return full_mask if (eq if op == "==" else not eq) else 0
@@ -294,12 +318,12 @@ def _bool_var_is_vacuous(truth_vector: list[int], num_bools: int, bit_idx: int) 
 
 def _build_domain(trees: tuple[tuple, ...]) -> tuple[
     list[tuple],
-    list[tuple[tuple, list[float]]],
+    list[tuple[tuple, list[Number]]],
     list[tuple[tuple, list[tuple]]],
     list[tuple[tuple, tuple]],
 ] | None:
     bool_set: set[tuple] = set()
-    num_map: dict[tuple, set[float]] = {}
+    num_map: dict[tuple, set[Number]] = {}
     enum_map: dict[tuple, set[tuple]] = {}
     rel_set: set[tuple[tuple, tuple]] = set()
 
@@ -335,7 +359,7 @@ def _build_domain(trees: tuple[tuple, ...]) -> tuple[
 def _evaluate_grid(
     tree: tuple,
     bool_atoms: list[tuple],
-    num_items: list[tuple[tuple, list[float]]],
+    num_items: list[tuple[tuple, list[Number]]],
     enum_items: list[tuple[tuple, list[tuple]]],
     rel_items: list[tuple[tuple, tuple]],
 ) -> list[int]:
@@ -383,6 +407,36 @@ def _coords_identical(
     return True
 
 
+def _essential_thresholds(
+    grid: list[int], dims: list[int], axis: int, values: list[Number]
+) -> tuple[list[Number], list[int]]:
+    essential = [
+        t for t in range(len(values))
+        if not _coords_identical(grid, dims, axis, (2 * t, 2 * t + 1, 2 * t + 2))
+    ]
+    coords = [0] + [c for t in essential for c in (2 * t + 1, 2 * t + 2)]
+    return [values[t] for t in essential], coords
+
+
+def _essential_literals(
+    grid: list[int], dims: list[int], axis: int, literals: list[tuple]
+) -> tuple[list[tuple], list[int]]:
+    other = len(literals)
+    essential = [i for i in range(other) if not _coords_identical(grid, dims, axis, (i, other))]
+    return [literals[i] for i in essential], [*essential, other]
+
+
+def _slice_axis(grid: list[int], dims: list[int], axis: int, coords: list[int]) -> list[int]:
+    inner = prod(dims[axis + 1 :])
+    block = dims[axis] * inner
+    return [
+        mask
+        for base in range(0, len(grid), block)
+        for coord in coords
+        for mask in grid[base + coord * inner : base + (coord + 1) * inner]
+    ]
+
+
 def semantic_fingerprint(tree: tuple) -> SemanticFingerprint | None:
     """Compute a provably canonical semantic fingerprint for `tree`."""
     if not tree:
@@ -392,95 +446,49 @@ def semantic_fingerprint(tree: tuple) -> SemanticFingerprint | None:
         return None
 
     bool_atoms, num_items, enum_items, rel_items = domain
-
-    changed = True
     grid = _evaluate_grid(tree, bool_atoms, num_items, enum_items, rel_items)
-    while changed:
-        changed = False
+    dims = (
+        [2 * len(vs) + 1 for _, vs in num_items]
+        + [len(lits) + 1 for _, lits in enum_items]
+        + [3] * len(rel_items)
+    )
 
-        if bool_atoms:
-            keep_b = [
-                i for i in range(len(bool_atoms))
-                if not _bool_var_is_vacuous(grid, len(bool_atoms), i)
-            ]
-            if len(keep_b) < len(bool_atoms):
-                grid = [_project_bool_bitmask(m, len(bool_atoms), keep_b) for m in grid]
-                bool_atoms = [bool_atoms[i] for i in keep_b]
-                changed = True
+    keep_b = [
+        i for i in range(len(bool_atoms))
+        if not _bool_var_is_vacuous(grid, len(bool_atoms), i)
+    ]
+    num_cuts = [_essential_thresholds(grid, dims, i, vs) for i, (_, vs) in enumerate(num_items)]
+    enum_cuts = [
+        _essential_literals(grid, dims, len(num_items) + i, lits)
+        for i, (_, lits) in enumerate(enum_items)
+    ]
+    rel_start = len(num_items) + len(enum_items)
+    rel_coords = [
+        [0] if _coords_identical(grid, dims, rel_start + i, (0, 1, 2)) else [0, 1, 2]
+        for i in range(len(rel_items))
+    ]
 
-        dims = (
-            [2 * len(vs) + 1 for _, vs in num_items]
-            + [len(lits) + 1 for _, lits in enum_items]
-            + [3] * len(rel_items)
-        )
-
-        if num_items:
-            new_num_items: list[tuple[tuple, list[float]]] = []
-            num_changed = False
-            for dim_idx, (lhs, vs) in enumerate(num_items):
-                kept_vs: list[float] = []
-                for t_idx, v in enumerate(vs):
-                    c_lo, c_pt, c_hi = 2 * t_idx, 2 * t_idx + 1, 2 * t_idx + 2
-                    if not _coords_identical(grid, dims, dim_idx, (c_lo, c_pt, c_hi)):
-                        kept_vs.append(v)
-                    else:
-                        num_changed = True
-                if kept_vs:
-                    new_num_items.append((lhs, kept_vs))
-                else:
-                    num_changed = True
-            if num_changed:
-                num_items = new_num_items
-                grid = _evaluate_grid(tree, bool_atoms, num_items, enum_items, rel_items)
-                changed = True
-                continue
-
-        if enum_items:
-            new_enum_items: list[tuple[tuple, list[tuple]]] = []
-            enum_changed = False
-            for e_idx, (lhs, lits) in enumerate(enum_items):
-                dim_idx = len(num_items) + e_idx
-                other_coord = len(lits)
-                kept_lits: list[tuple] = []
-                for l_idx, lit in enumerate(lits):
-                    if not _coords_identical(grid, dims, dim_idx, (l_idx, other_coord)):
-                        kept_lits.append(lit)
-                    else:
-                        enum_changed = True
-                if kept_lits:
-                    new_enum_items.append((lhs, kept_lits))
-                else:
-                    enum_changed = True
-            if enum_changed:
-                enum_items = new_enum_items
-                grid = _evaluate_grid(tree, bool_atoms, num_items, enum_items, rel_items)
-                changed = True
-                continue
-
-        if rel_items:
-            new_rel_items: list[tuple[tuple, tuple]] = []
-            rel_changed = False
-            for r_idx, pair in enumerate(rel_items):
-                dim_idx = len(num_items) + len(enum_items) + r_idx
-                if _coords_identical(grid, dims, dim_idx, (0, 1, 2)):
-                    rel_changed = True
-                else:
-                    new_rel_items.append(pair)
-            if rel_changed:
-                rel_items = new_rel_items
-                grid = _evaluate_grid(tree, bool_atoms, num_items, enum_items, rel_items)
-                changed = True
+    # Redundancy is a property of the function, so cutting one axis never changes another
+    kept_coords = [c for _, c in num_cuts] + [c for _, c in enum_cuts] + rel_coords
+    for axis, coords in enumerate(kept_coords):
+        grid = _slice_axis(grid, dims, axis, coords)
+        dims[axis] = len(coords)
+    grid = [_project_bool_bitmask(m, len(bool_atoms), keep_b) for m in grid]
 
     return SemanticFingerprint(
-        bool_atoms=tuple(bool_atoms),
-        num_thresholds=tuple((lhs, tuple(vs)) for lhs, vs in num_items),
-        enum_literals=tuple((lhs, tuple(lits)) for lhs, lits in enum_items),
-        rel_pairs=tuple(rel_items),
+        bool_atoms=tuple(bool_atoms[i] for i in keep_b),
+        num_thresholds=tuple(
+            (lhs, tuple(vs)) for (lhs, _), (vs, _) in zip(num_items, num_cuts) if vs
+        ),
+        enum_literals=tuple(
+            (lhs, tuple(lits)) for (lhs, _), (lits, _) in zip(enum_items, enum_cuts) if lits
+        ),
+        rel_pairs=tuple(pair for pair, coords in zip(rel_items, rel_coords) if len(coords) > 1),
         truth_vector=tuple(grid),
     )
 
 
-def semantic_compare(t1: tuple, t2: tuple) -> SemanticDiff | None:
+def semantic_compare(t1: tuple, t2: tuple, *, names: Mapping[str, str] | None = None) -> SemanticDiff | None:
     """Exact semantic comparison between `t1` and `t2` with concrete counterexample witness."""
     domain = _build_domain((t1, t2))
     if domain is None:
@@ -514,10 +522,10 @@ def semantic_compare(t1: tuple, t2: tuple) -> SemanticDiff | None:
     diff_formula: str | None = None
     if not equivalent:
         witness, witness_values = _synthesize_witness(
-            t1, t2, bool_atoms, num_items, enum_items, rel_items, grid1, grid2
+            t1, t2, bool_atoms, num_items, enum_items, rel_items, grid1, grid2, names
         )
         diff_formula = _minimize_xor_formula(
-            bool_atoms, num_items, enum_items, rel_items, grid1, grid2
+            bool_atoms, num_items, enum_items, rel_items, grid1, grid2, names
         )
 
     return SemanticDiff(
@@ -616,7 +624,9 @@ def _quine_mccluskey(mask: int, num_bools: int) -> list[tuple[int, int]]:
     return chosen
 
 
-def _render_bool_cubes(cubes: list[tuple[int, int]], bool_atoms: list[tuple]) -> str:
+def _render_bool_cubes(
+    cubes: list[tuple[int, int]], bool_atoms: list[tuple], names: Mapping[str, str] | None = None
+) -> str:
     """Render minimized Quine-McCluskey cubes into a clean human-readable boolean expression."""
     if not cubes:
         return "false"
@@ -631,7 +641,7 @@ def _render_bool_cubes(cubes: list[tuple[int, int]], bool_atoms: list[tuple]) ->
         for i, atom in enumerate(bool_atoms):
             if (dc >> i) & 1:
                 continue
-            name = render_tree(atom, human=True)
+            name = render_tree(atom, human=True, names=names)
             lits.append(name if ((bits >> i) & 1) else f"!{name}")
         clause_strs.append(" && ".join(lits) if lits else "true")
     clause_strs.sort()
@@ -640,7 +650,7 @@ def _render_bool_cubes(cubes: list[tuple[int, int]], bool_atoms: list[tuple]) ->
     return " || ".join(f"({c})" if " && " in c else c for c in clause_strs)
 
 
-def _describe_numeric_run(lhs_name: str, thresholds: list[float], lo_cell: int, hi_cell: int) -> str:
+def _describe_numeric_run(lhs_name: str, thresholds: list[Number], lo_cell: int, hi_cell: int) -> str:
     """Render a contiguous run of 1D numeric cells [lo_cell..hi_cell] as a clean interval."""
     max_cell = 2 * len(thresholds)
     if lo_cell == 0 and hi_cell == max_cell:
@@ -677,11 +687,12 @@ def _describe_numeric_run(lhs_name: str, thresholds: list[float], lo_cell: int, 
 
 def _minimize_xor_formula(
     bool_atoms: list[tuple],
-    num_items: list[tuple[tuple, list[float]]],
+    num_items: list[tuple[tuple, list[Number]]],
     enum_items: list[tuple[tuple, list[tuple]]],
     rel_items: list[tuple[tuple, tuple]],
     grid1: list[int],
     grid2: list[int],
+    names: Mapping[str, str] | None = None,
 ) -> str | None:
     """Compute a minimal human-readable symbolic characterization of `F1 XOR F2`."""
     diff_grid = [m1 ^ m2 for m1, m2 in zip(grid1, grid2)]
@@ -693,12 +704,12 @@ def _minimize_xor_formula(
     # Pure boolean case: direct Quine-McCluskey minimization
     if total_theory_dims == 0:
         cubes = _quine_mccluskey(diff_grid[0], len(bool_atoms))
-        return _render_bool_cubes(cubes, bool_atoms)
+        return _render_bool_cubes(cubes, bool_atoms, names)
 
     # Single 1D numeric variable + booleans: coalesce contiguous numeric intervals!
     if len(num_items) == 1 and not enum_items and not rel_items:
         lhs, thresholds = num_items[0]
-        lhs_name = render_tree(lhs, human=True)
+        lhs_name = render_tree(lhs, human=True, names=names)
         clauses: list[str] = []
         i = 0
         while i < len(diff_grid):
@@ -710,7 +721,7 @@ def _minimize_xor_formula(
             while j + 1 < len(diff_grid) and diff_grid[j + 1] == m:
                 j += 1
             interval_s = _describe_numeric_run(lhs_name, thresholds, i, j)
-            bool_s = _render_bool_cubes(_quine_mccluskey(m, len(bool_atoms)), bool_atoms)
+            bool_s = _render_bool_cubes(_quine_mccluskey(m, len(bool_atoms)), bool_atoms, names)
             if bool_s == "true":
                 clauses.append(interval_s)
             elif interval_s == "true":
@@ -725,17 +736,17 @@ def _minimize_xor_formula(
     # Single enum variable + booleans
     if len(enum_items) == 1 and not num_items and not rel_items:
         lhs, lits = enum_items[0]
-        lhs_name = render_tree(lhs, human=True)
+        lhs_name = render_tree(lhs, human=True, names=names)
         clauses = []
         for idx, m in enumerate(diff_grid):
             if m == 0:
                 continue
             if idx < len(lits):
-                enum_s = f"{lhs_name} == {render_tree(lits[idx], human=True)}"
+                enum_s = f"{lhs_name} == {render_tree(lits[idx], human=True, names=names)}"
             else:
-                excluded = ", ".join(render_tree(l, human=True) for l in lits)
+                excluded = ", ".join(render_tree(l, human=True, names=names) for l in lits)
                 enum_s = f"{lhs_name} not in [{excluded}]"
-            bool_s = _render_bool_cubes(_quine_mccluskey(m, len(bool_atoms)), bool_atoms)
+            bool_s = _render_bool_cubes(_quine_mccluskey(m, len(bool_atoms)), bool_atoms, names)
             clauses.append(enum_s if bool_s == "true" else f"{bool_s} && {enum_s}")
         if len(clauses) <= 3:
             return " || ".join(clauses)
@@ -743,12 +754,12 @@ def _minimize_xor_formula(
 
     # Single relational pair + booleans
     if len(rel_items) == 1 and not num_items and not enum_items:
-        rel_labels = [lbl for _, lbl in _rel_cells(rel_items[0])]
+        rel_labels = [lbl for _, lbl in _rel_cells(rel_items[0], names)]
         clauses = []
         for idx, m in enumerate(diff_grid):
             if m == 0:
                 continue
-            bool_s = _render_bool_cubes(_quine_mccluskey(m, len(bool_atoms)), bool_atoms)
+            bool_s = _render_bool_cubes(_quine_mccluskey(m, len(bool_atoms)), bool_atoms, names)
             clauses.append(rel_labels[idx] if bool_s == "true" else f"{bool_s} && {rel_labels[idx]}")
         if len(clauses) <= 3:
             return " || ".join(clauses)
@@ -761,31 +772,30 @@ def _synthesize_witness(
     t1: tuple,
     t2: tuple,
     bool_atoms: list[tuple],
-    num_items: list[tuple[tuple, list[float]]],
+    num_items: list[tuple[tuple, list[Number]]],
     enum_items: list[tuple[tuple, list[tuple]]],
     rel_items: list[tuple[tuple, tuple]],
     grid1: list[int],
     grid2: list[int],
+    names: Mapping[str, str] | None = None,
 ) -> tuple[str | None, tuple[tuple[str, object], ...] | None]:
     num_cell_lists = [_numeric_cells(vs) for _, vs in num_items]
     enum_cell_lists = [_enum_cells(lits) for _, lits in enum_items]
-    rel_cell_lists = [_rel_cells(pair) for pair in rel_items]
+    rel_cell_lists = [_rel_cells(pair, names) for pair in rel_items]
 
-    best: tuple[int, int, int, str, tuple[tuple[str, object], ...]] | None = None
+    best: tuple[int, int, int, int, str, tuple[tuple[str, object], ...] | None] | None = None
     cell_idx = 0
     n_rows = 1 << len(bool_atoms)
-    s1 = render_tree(t1, human=True)
-    s2 = render_tree(t2, human=True)
+    s1 = render_tree(t1, human=True, names=names)
+    s2 = render_tree(t2, human=True, names=names)
 
     for num_combo in product(*num_cell_lists) if num_cell_lists else [()]:
         for enum_combo in product(*enum_cell_lists) if enum_cell_lists else [()]:
             for rel_combo in product(*rel_cell_lists) if rel_cell_lists else [()]:
                 diff_mask = grid1[cell_idx] ^ grid2[cell_idx]
                 if diff_mask:
-                    frac_penalty = sum(
-                        0 if float(num_combo[i][0]).is_integer() else 1
-                        for i in range(len(num_items))
-                    )
+                    inexact = sum(isinstance(value, Fraction) for value, _ in num_combo)
+                    frac_penalty = sum(value != int(value) for value, _ in num_combo)
                     other_penalty = sum(
                         1 if enum_combo[i][0] is None else 0
                         for i in range(len(enum_items))
@@ -799,20 +809,20 @@ def _synthesize_witness(
                             parts: list[str] = []
                             kv: dict[str, object] = {}
                             for i in range(len(num_items)):
-                                name = render_tree(num_items[i][0], human=True)
+                                name = render_tree(num_items[i][0], human=True, names=names)
                                 raw_v = num_combo[i][0]
-                                concrete_v: object = int(raw_v) if float(raw_v).is_integer() else raw_v
+                                concrete_v: object = int(raw_v) if raw_v == int(raw_v) else raw_v
                                 parts.append(f"{name}={num_combo[i][1]}")
                                 kv[name] = concrete_v
                             for i in range(len(enum_items)):
-                                name = render_tree(enum_items[i][0], human=True)
+                                name = render_tree(enum_items[i][0], human=True, names=names)
                                 lit = enum_combo[i][0]
                                 parts.append(f"{name}={enum_combo[i][1]}")
                                 kv[name] = "__other__" if lit is None else lit[2]
                             for i in range(len(rel_items)):
                                 parts.append(rel_combo[i][1])
-                                l_name = render_tree(rel_items[i][0], human=True)
-                                r_name = render_tree(rel_items[i][1], human=True)
+                                l_name = render_tree(rel_items[i][0], human=True, names=names)
+                                r_name = render_tree(rel_items[i][1], human=True, names=names)
                                 sign = rel_combo[i][0]
                                 if sign < 0:
                                     kv.setdefault(l_name, 10)
@@ -824,7 +834,7 @@ def _synthesize_witness(
                                     kv.setdefault(l_name, 20)
                                     kv.setdefault(r_name, 10)
                             for i, atom in enumerate(bool_atoms):
-                                name = render_tree(atom, human=True)
+                                name = render_tree(atom, human=True, names=names)
                                 bval = bool((r >> i) & 1)
                                 parts.append(f"{name}={'true' if bval else 'false'}")
                                 kv[name] = bval
@@ -833,12 +843,12 @@ def _synthesize_witness(
                             passes = s1 if val1 else s2
                             fails = s2 if val1 else s1
                             desc = f"{', '.join(parts)} -> satisfies '{passes}', fails '{fails}'"
-                            values_tuple = tuple(sorted(kv.items()))
-                            cand_key = (frac_penalty, other_penalty, hamming, desc, values_tuple)
-                            if best is None or cand_key[:4] < best[:4]:
+                            values_tuple = None if inexact else tuple(sorted(kv.items()))
+                            cand_key = (inexact, frac_penalty, other_penalty, hamming, desc, values_tuple)
+                            if best is None or cand_key[:5] < best[:5]:
                                 best = cand_key
                 cell_idx += 1
 
     if best is None:
         return None, None
-    return best[3], best[4]
+    return best[4], best[5]
