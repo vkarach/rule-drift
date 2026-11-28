@@ -24,6 +24,14 @@ class PatchError(ValueError):
     """Raised when a fragment cannot be unambiguously patched."""
 
 
+def check_span(span: tuple[int, int], size: int, file: str) -> tuple[int, int]:
+    """The byte span must lie inside the file and not be empty."""
+    start, end = span
+    if start < 0 or end > size or start >= end:
+        raise PatchError(f"Invalid byte span {span} for {file} (size {size})")
+    return start, end
+
+
 @dataclass(frozen=True)
 class PatchResult:
     """Patched file contents and deterministic unified diff."""
@@ -154,11 +162,7 @@ def patch_files(
 
         mut_bytes = bytearray(raw_bytes)
         for frag in file_frags:
-            start, end = frag.span
-            if start < 0 or end > len(mut_bytes) or start >= end:
-                raise PatchError(
-                    f"Invalid byte span {frag.span} for {file_path} (size {len(mut_bytes)})"
-                )
+            start, end = check_span(frag.span, len(mut_bytes), file_path)
             orig_cond = bytes(mut_bytes[start:end]).decode("utf-8")
             replacement = build_patched_condition(frag, orig_cond, attribute)
             mut_bytes[start:end] = replacement.encode("utf-8")

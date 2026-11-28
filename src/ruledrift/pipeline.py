@@ -8,7 +8,7 @@ from .cache import Cache
 from .config import Config
 from .model import Finding, Fragment, Report
 from .normalize import normalize, render_tree
-from .parsing import EXTENSIONS, parse
+from .parsing import EXTENSIONS, has_syntax_error, parse
 from .source import OnError, discover, project_dir, select
 
 
@@ -63,7 +63,7 @@ def run(
 
 def _extract(language: str, file: str, source: bytes) -> tuple[list[Fragment], bool]:
     tree = parse(language, source)
-    return adapters.extract(language, file, tree, source), tree.root_node.has_error
+    return adapters.extract(language, file, tree, source), has_syntax_error(language, tree)
 
 
 def _base_fragments(root: Path, config: Config, commit: str, unreadable: list[str]) -> list[Fragment]:

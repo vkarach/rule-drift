@@ -41,10 +41,11 @@ def test_javascript_patch_b_has_three_fragments_in_source_order():
 
 def test_same_rule_in_javascript_and_python_is_reported_per_language():
     python = PATCH_B_PY.read_bytes()
-    fragments = adapters.extract("python", "dispatch.py", parse("python", python), python)
-    fragments += extract(PATCH_B_JS.read_bytes())
+    py_fragments = adapters.extract("python", "dispatch.py", parse("python", python), python)
+    js_fragments = extract(PATCH_B_JS.read_bytes())
 
-    findings = detect(fragments)
+    assert [fragment.tree for fragment in py_fragments] == [fragment.tree for fragment in js_fragments]
+    findings = detect(py_fragments + js_fragments)
 
     assert [(finding.rule, finding.risk, finding.edits_required) for finding in findings] == [("RD001", "MEDIUM", 3)] * 2
     assert sorted([fragment.language for fragment in finding.locations] for finding in findings) == [
@@ -88,7 +89,9 @@ def test_multiline_arrow_keeps_utf8_offsets_and_binding_names():
     assert fragment.bindings == (("$0", "ready"), ("$1", "order"))
     assert fragment.loc == Location("dispatch.js", 2, 3)
     assert fragment.span == (len(prefix), len(prefix) + len(expression))
-    assert fragment.tree == ("and", "$0", ("not", ("attr", "$1", "hold")))
+    assert fragment.tree == (
+        "and", ("destructured", "parameter[0].ready", "$0"), ("not", ("attr", "$1", "hold")),
+    )
 
 
 def test_local_aliases_are_renamed_but_call_names_are_preserved():

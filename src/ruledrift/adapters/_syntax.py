@@ -1,4 +1,5 @@
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
+from typing import Hashable
 
 from tree_sitter import Node
 
@@ -25,3 +26,86 @@ def source_text(node: Node | None, source: bytes) -> str:
     if node is None:
         return ""
     return source[node.start_byte:node.end_byte].decode("utf-8", errors="replace")
+
+
+def guard_group(
+    node: Node,
+    source: bytes,
+    grouped: set[Node],
+    classify: Callable[[Node, bytes], tuple[Node, Hashable] | None],
+) -> tuple[list[Node], Hashable] | None:
+    guard = classify(node, source)
+    if guard is None:
+        return None
+    condition, outcome = guard
+    expressions = [condition]
+    sibling = node.next_named_sibling
+    while sibling is not None:
+        if not sibling.is_extra:
+            guard = classify(sibling, source)
+            if guard is None or guard[1] != outcome:
+                break
+            expressions.append(guard[0])
+            grouped.add(sibling)
+        sibling = sibling.next_named_sibling
+    return expressions, outcome
+
+
+def boolean_operands(node: Node, operator: str) -> list[Node]:
+    """Flatten long associative chains while preserving the existing short-tree shape."""
+    left, right = node.child_by_field_name("left"), node.child_by_field_name("right")
+    pending = [right, left]
+    operands = []
+    while pending:
+        current = pending.pop()
+        inner = unwrap_parentheses(current)
+        if inner.type == node.type and (token := inner.child_by_field_name("operator")) and token.type == operator:
+            pending.extend((inner.child_by_field_name("right"), inner.child_by_field_name("left")))
+        else:
+            operands.append(current)
+    return operands if len(operands) > 32 else [left, right]
+
+
+def syntax_tokens(node: Node, source: bytes) -> tuple[tuple[str, str], ...]:
+    """Compare exception expressions by tokens and ignore formatting and comments."""
+    pending = [node]
+    tokens = []
+    while pending:
+        child = pending.pop()
+        if child.is_extra:
+            continue
+        if child.type in {"string", "template_string", "concatenated_string"} or not child.child_count:
+            tokens.append((child.type, source_text(child, source)))
+        else:
+            pending.extend(reversed(child.children))
+    return tuple(tokens)
+
+
+def if_context(node: Node, scope: Node) -> list[tuple[Node, bool]] | None:
+    """Return the enclosing if predicates in evaluation order."""
+    conditions = []
+    child, parent = node, node.parent
+    while parent is not None and parent != scope:
+        if parent.type in {"if_statement", "elif_clause"}:
+            condition = parent.child_by_field_name("condition")
+            if condition is None or condition.has_error:
+                return None
+            if child == parent.child_by_field_name("consequence"):
+                conditions.append((condition, True))
+            elif child.type in {"elif_clause", "else_clause"}:
+                prior = []
+                for alternative in parent.children_by_field_name("alternative"):
+                    if alternative == child:
+                        break
+                    if alternative.type == "elif_clause":
+                        test = alternative.child_by_field_name("condition")
+                        if test is None or test.has_error:
+                            return None
+                        prior.append((test, False))
+                conditions.extend(reversed(prior))
+                conditions.append((condition, False))
+            else:
+                return None
+        child, parent = parent, parent.parent
+    conditions.reverse()
+    return conditions

@@ -139,6 +139,18 @@ def _numeric_counterexample(c1: tuple, c2: tuple) -> str | None:
     return None
 
 
+def _null_comparison_target(term: tuple) -> tuple | None:
+    if term[0] == "not":
+        term = term[1]
+    return term[2] if term[0] == "null_test" else None
+
+
+def _enum_comparison_target(term: tuple) -> tuple | None:
+    if term[0] == "cmp" and term[1] in ("==", "!=") and term[3][0:2] in (("lit", "str"), ("lit", "null")):
+        return term[2]
+    return _null_comparison_target(term)
+
+
 def _iter_var_alignments(t1: tuple, t2: tuple) -> list[tuple[tuple, tuple]]:
     """Generate deterministic injective variable alignments between t1 and t2 (pinning `$self`).
 
@@ -183,6 +195,19 @@ def _iter_var_alignments(t1: tuple, t2: tuple) -> list[tuple[tuple, tuple]]:
     return pairs
 
 
+def _disjoint_strings(fp1, fp2) -> bool:
+    """True if some operand is compared to strings in both copies, but never to the same string.
+
+    `node.type == "switch_case"` and `node.type == "break_statement"` test different cases, not one
+    rule that drifted.
+    """
+    def strings(fp) -> dict[tuple, set]:
+        return {lhs: {lit for lit in lits if lit[1] == "str"} for lhs, lits in fp.enum_literals}
+
+    s1, s2 = strings(fp1), strings(fp2)
+    return any(s1[lhs] and s2[lhs] and not s1[lhs] & s2[lhs] for lhs in s1.keys() & s2.keys())
+
+
 def _check_aligned_pair_drift(
     a1: tuple,
     a2: tuple,
@@ -225,6 +250,15 @@ def _check_aligned_pair_drift(
                         witness = sem.compact_witness
                 return ("comparison", f"comparison differs: {s1} vs {s2}", witness)
 
+        if _null_comparison_target(e1) is not None or _null_comparison_target(e2) is not None:
+            target = _enum_comparison_target(e1)
+            if target is not None and target == _enum_comparison_target(e2):
+                first, second = sorted((e1, e2), key=render_tree)
+                difference = semantic_compare(first, second)
+                if difference is not None and not difference.equivalent:
+                    s1, s2 = (render_tree(term, human=True) for term in (first, second))
+                    return ("comparison", f"comparison differs: {s1} vs {s2}", difference.compact_witness)
+
     # Semantic Prover Drift on aligned trees
     fp1 = semantic_fingerprint(a1)
     fp2 = semantic_fingerprint(a2)
@@ -241,9 +275,15 @@ def _check_aligned_pair_drift(
             or fp1.rel_pairs
             or fp2.rel_pairs
         )
+        if _disjoint_strings(fp1, fp2):
+            return None
         if (shared_ess >= 3 and sym_diff_ess <= 1) or (shared_ess >= 2 and sym_diff_ess == 0 and has_theory):
             diff = semantic_compare(a1, a2)
-            if diff is not None and not diff.equivalent and diff.jaccard >= 0.50:
+            # Copies of one rule overlap both ways. Branches such as `if tag == "add": reject` and
+            # `if tag == "sub": reject` overlap only when negated: they never reject the same input.
+            flip = semantic_compare(("not", a1), ("not", a2))
+            if (diff is not None and not diff.equivalent and diff.jaccard >= 0.50
+                    and (flip is None or flip.jaccard >= 0.50)):
                 headline = (
                     f"diverges when: {diff.diff_formula}"
                     if diff.diff_formula is not None

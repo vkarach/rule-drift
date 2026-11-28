@@ -103,6 +103,10 @@ def _is_eq_lit(node: tuple) -> bool:
     return len(node) == 3 and node[0] == "lit" and node[1] in ("str", "null")
 
 
+_NULL = ("lit", "null", None)
+_UNDEFINED = ("lit", "undefined", None)
+
+
 def _eval_num_cmp(op: str, x: float, rhs: float) -> bool:
     if op == "==":
         return x == rhs
@@ -142,6 +146,12 @@ def _collect_signature(
     if tag in ("and", "or"):
         for c in node[1:]:
             _collect_signature(c, bool_atoms, num_vars, enum_vars, rel_pairs)
+        return
+    if tag == "null_test":
+        values = enum_vars.setdefault(node[2], set())
+        values.add(_NULL)
+        if node[1] == "nullish":
+            values.add(_UNDEFINED)
         return
     if tag == "cmp":
         op, lhs, rhs = node[1], node[2], node[3]
@@ -239,6 +249,10 @@ def _eval_bitmask(
             if acc == full_mask:
                 return full_mask
         return acc
+    if tag == "null_test":
+        value = enum_env.get(node[2])
+        matches = value == _NULL or (node[1] == "nullish" and value == _UNDEFINED)
+        return full_mask if matches else 0
     if tag == "cmp":
         op, lhs, rhs = node[1], node[2], node[3]
         if _is_num_lit(rhs) and lhs in num_env:
