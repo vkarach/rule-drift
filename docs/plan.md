@@ -36,12 +36,22 @@ Not doing:
 
 - Python 3.12, `uv` with a lock file, `pytest`
 - tree-sitter: `tree-sitter`, `tree-sitter-python`, `tree-sitter-javascript`, `tree-sitter-typescript`
-- analyzed languages: Python, JavaScript, TypeScript
+- analyzed languages: see "Language order"
 - Docker for a clean rerun
 
 tree-sitter gives syntax trees only. The parsing API is the same for all languages,
 node types differ per grammar, so each language needs its own adapter.
 Exports and nesting need no special handling: adapters walk the whole tree of every file.
+
+## Language order
+
+| Order | Language | Required | Done by |
+|---|---|---|---|
+| 1 | Python, from parsing to JSON report | yes | hour 8 |
+| 2 | JavaScript, the judges' examples use it | yes | hour 12 |
+| 3 | TypeScript | no | only if time remains |
+
+`Fragment` is language-neutral from the first hour, so a new language is a new adapter.
 
 ## Pipeline
 
@@ -132,7 +142,9 @@ LF line endings (`.gitattributes`), pinned dependencies.
 
 ## Acceptance cases
 
-Phase 1 is done when all of these pass as tests.
+Phase 1 is done when all of these pass as tests. Cases 1, 2, 4-6, 8 and 9 pass on
+Python at hour 8. All cases pass at hour 12 on Python and JavaScript, case 6 on
+Python only.
 
 | # | Input | Expected |
 |---|---|---|
@@ -163,7 +175,7 @@ Skip `node_modules`, virtual environments and build output by default.
 | Dev | Owns | Name |
 |---|---|---|
 | A | `model.py`, `normalize.py`, `detect.py` | |
-| B | `parsing.py`, adapters for Python and JS/TS | |
+| B | `parsing.py`, adapters: Python, then JavaScript | |
 | C | `cli.py`, `config.py`, `source.py`, `risk.py`, then mutator | |
 | D | reports, `examples/`, Docker, README, slides | |
 
@@ -175,8 +187,8 @@ The HTML report uses the Oleander palette (https://palette.vkarach.com/).
 | Hours | Work | Checkpoint |
 |---|---|---|
 | 0-2 | contracts, project skeleton, examples | everyone can run tests |
-| 2-8 | modules in parallel | duplicates found end to end in Python and JS |
-| 8-12 | drift, `--base`, risk, HTML report | all acceptance cases pass |
+| 2-8 | modules in parallel, Python only | duplicates found end to end in Python |
+| 8-12 | JavaScript adapter, drift, `--base`, HTML report | all acceptance cases pass |
 | 12-17 | phase 2 | mutator demo works or is dropped |
 | 17-19 | fixes, Docker, rerun on another laptop | feature freeze at 19 |
 | 19-24 | README, slides, two rehearsals | submission |
@@ -195,7 +207,7 @@ to confirm it misses the short copies.
 | Risk | Response |
 |---|---|
 | similar but intentionally different rules reported as drift | show the difference, reviewer decides, thresholds in config |
-| adapters take longer than planned | finish Python and JavaScript first, TypeScript after |
+| JavaScript adapter takes longer than planned | drop TypeScript, delay phase 2 |
 | drift missed on very short rules | state the 2 shared terms limit in the report docs |
 
 ## Later ideas
