@@ -5,32 +5,32 @@ Draft for team review. Edit this file in the `docs/plan` branch, then merge into
 ## Goal
 
 A reproducible check for AI-generated code that finds one business rule defined in
-several places, shows where the copies already differ, and rates the risk with
-`file:line` evidence.
+several places, shows where the copies already differ, rates the risk with
+`file:line` evidence, and demonstrates what a single change leaves behind.
 
 ## Judging fit
 
 | Points | Criterion | How we cover it |
 |---|---|---|
-| 40 | Risk assessment | single rule vs copies vs drifted copies, patch-aware verdict |
-| 30 | Reproducibility | static core, pinned versions, byte-identical reports |
-| 20 | Evidence | every finding lists locations, snippets and differences |
+| 40 | Risk assessment | single rule vs copies vs drifted copies, side-by-side `compare` |
+| 30 | Reproducibility | static core, pinned versions, `--verify-repro` |
+| 20 | Evidence | locations, snippets, differences, PASS/FAIL per path |
 | 10 | Usability | one command, HTML report, SARIF for VS Code |
 
 ## Scope
 
 | Phase | Content | Starts when |
 |---|---|---|
-| 1. Static analyzer | duplicates, drift, risk, report | immediately, mandatory |
-| 2. Mutator | check whether tests notice a broken copy | phase 1 passes all acceptance cases |
-| 3. AI advisor | explain findings and suggest a refactor | phase 2 is done or dropped |
+| 1. Static analyzer | duplicates, drift, risk, report, compare | immediately, mandatory |
+| 2. Change experiment | add a requirement in one place, see which paths follow | phase 1 passes all acceptance cases |
+| 3. AI advisor | explain findings, suggest a refactor, draft experiment inputs | phase 2 is done or dropped |
 
 Not doing:
 
 - general quality metrics (complexity, naming, style)
+- a 0-100 score: its weights cannot be verified, we report measured numbers
 - import/export resolution, call graphs, type inference
 - matching rules across different languages
-- mutating code outside the found copies
 
 ## Tech stack
 
@@ -45,10 +45,10 @@ Exports and nesting need no special handling: adapters walk the whole tree of ev
 
 ## Language order
 
-| Order | Language | Required | Done by |
+| Order | Language | Required | Schedule |
 |---|---|---|---|
-| 1 | Python, from parsing to JSON report | yes | hour 8 |
-| 2 | JavaScript, the judges' examples use it | yes | hour 12 |
+| 1 | Python | yes | JSON report end to end by hour 8 |
+| 2 | JavaScript, the judges' examples use it | yes | starts at hour 5, conditions, arrow functions and guards by hour 8, all cases by hour 12 |
 | 3 | TypeScript | no | only if time remains |
 
 `Fragment` is language-neutral from the first hour, so a new language is a new adapter.
@@ -58,7 +58,7 @@ Exports and nesting need no special handling: adapters walk the whole tree of ev
 ```
 input -> parse -> adapters -> normalize -> detect -> impact -> risk -> report
          (tree-sitter)  (Fragment)                  (Finding)
-                                   phase 2: mutate + run tests -> risk
+                       phase 2: edit one place -> run tests per path -> report
 ```
 
 ## Layout
@@ -66,12 +66,12 @@ input -> parse -> adapters -> normalize -> detect -> impact -> risk -> report
 ```
 src/ruledrift/
   cli.py  config.py  model.py  source.py  parsing.py
-  adapters/   python.py  javascript.py
+  adapters/    python.py  javascript.py
   normalize.py  detect.py  risk.py
-  report/     json, html, sarif
-  mutate/     phase 2
+  report/      json, html, sarif, compare
+  experiment/  phase 2
 tests/
-examples/     demo projects for the acceptance cases
+examples/      demo projects for the acceptance cases
 ```
 
 ## Contracts
@@ -93,27 +93,33 @@ Defined in `model.py` first. Everyone codes against them.
 
 | Field | Meaning |
 |---|---|
-| `id` | stable hash of the normalized form |
+| `id` | stable hash of the sorted set of normalized forms in the group |
 | `type` | `duplicate` or `drift` |
 | `risk` | `LOW`, `MEDIUM`, `HIGH` |
 | `locations` | fragments in the group |
-| `difference` | terms present in some copies only |
+| `difference` | terms or comparisons that differ between copies |
 | `edits_required` | places to change when the rule changes |
 | `introduced_by_patch` | set only with `--base` |
 
 **Report** (`report.json`, source for HTML and SARIF): tool version, config hash,
-input revisions, overall risk, findings, files skipped or partially parsed.
+input revisions, overall risk, findings, files skipped or partially parsed,
+experiment result (target, added term, edits required, result per path).
 
 **CLI**
 
 ```
-ruledrift check <path> [--base <rev>] [--config <file>] [--out <dir>]
+ruledrift check <path> [--base <rev>] [--experiment] [--verify-repro] [--config <file>] [--out <dir>]
+ruledrift compare <path_a> <path_b> [--experiment] [--verify-repro] [--out <dir>]
 ```
 
-Exit code: `0` below the threshold, `1` at or above it, `2` tool error.
+- `compare` writes one side-by-side report: risk, copies, edits required, experiment results
+- `--experiment` runs project code, so it never runs by default
+- `--verify-repro` runs twice, compares `report.json` and prints its SHA-256, also shown in HTML
+- exit code of `check`: `0` below the threshold, `1` at or above it, `2` tool error or hash mismatch
+- exit code of `compare`: `0`, or `2` on tool error or hash mismatch
 
 **Config** (`ruledrift.toml`): include and exclude patterns, minimum terms,
-failing risk level, test command (phase 2).
+failing risk level.
 
 ## Rules
 
@@ -123,7 +129,9 @@ Normalization:
 - attribute names, called function names and literals do matter
 - order of `and` / `or` operands does not matter
 - double negation and De Morgan forms are equal
-- a condition counts from 2 terms (configurable), to avoid noise
+- consecutive guard `if`s with the same outcome are merged into one condition
+- a guard that rejects (returns false or raises) is compared as the negated accept condition
+- a condition counts from 2 terms (configurable, applied after merging), to avoid noise
 - conditions come first, then repeated statement blocks
 
 Risk:
@@ -132,17 +140,18 @@ Risk:
 |---|---|
 | no copies | LOW |
 | identical copies | MEDIUM |
-| copies sharing 2+ terms and differing by one | HIGH |
+| copies sharing 2+ terms, one has an extra term | HIGH |
+| copies of 2+ terms differing only in one comparison operator or number | HIGH |
 
 Overall risk is the highest one. With `--base`, only findings that touch changed
 lines affect the verdict, older ones are listed separately.
 
-Reproducibility: no network, no timestamps in reports, sorted output,
+Reproducibility: no network, no timestamps or durations in reports, sorted output,
 LF line endings (`.gitattributes`), pinned dependencies.
 
 ## Acceptance cases
 
-Phase 1 is done when all of these pass as tests. Cases 1, 2, 4-6, 8 and 9 pass on
+Phase 1 is done when all of these pass as tests. Cases 1, 2, 4-6 and 8-10 pass on
 Python at hour 8. All cases pass at hour 12 on Python and JavaScript, case 6 on
 Python only.
 
@@ -156,30 +165,55 @@ Python only.
 | 6 | Python registration check repeated for web and mobile | MEDIUM, 2 locations |
 | 7 | patch that adds one more copy, with `--base` | marked as introduced |
 | 8 | file with a syntax error | analysis continues, file reported |
-| 9 | two runs on the same input | identical `report.json` |
+| 9 | `--verify-repro` on the same input | identical `report.json`, SHA-256 printed |
+| 10 | two guard `if`s and `ready && !hold` | one group, MEDIUM |
+| 11 | `paid && amount > 0` and `paid && amount >= 1` | HIGH, shows the comparison |
+| 12 | `compare` patch A and patch B | LOW with no copies vs MEDIUM with 3 copies and 3 edits |
 
 Skip `node_modules`, virtual environments and build output by default.
 
-## Phase 2: mutator
+## Phase 2: change experiment
 
-- works only on fragments from findings
-- runs in a temporary copy, the original is never modified
-- the untouched project must pass its tests twice before mutating
-- fixed mutant order: drop a term, negate a term, swap `and` / `or`
-- each mutant is `caught` or `survived`, with a timeout
-- a surviving mutant raises the finding to HIGH
-- no test command: phase 2 is skipped and the report says so
+Shows what happens when a requirement changes: "no dispatch without a label".
+
+Inputs in `experiment.toml`, saved with the project and reviewed by a person:
+
+- target: the one place to edit (file and symbol)
+- term to add, for example `o.label`
+- test command for the existing tests
+- one probe test command per path (portal, API, batch), separate from the existing tests
+- timeout, set generously
+
+Steps, in a temporary copy of the project (the original is never modified):
+
+1. existing tests pass twice
+2. every probe fails before the change
+3. add the term to the target only
+4. run every probe again
+
+Result per path: `PASS` (follows the new requirement), `FAIL` (keeps the old
+behavior) or `error` (timeout or crash, never counted as PASS or FAIL).
+Edits required: copies in the group containing the target, 1 if it has none.
+
+The experiment is evidence, it does not change the static risk level.
+Without `experiment.toml` the report says the experiment was not run.
+
+| Case | Input | Expected |
+|---|---|---|
+| E1 | patch A, edit `canDispatch` | PASS, PASS, PASS, 1 edit required |
+| E2 | patch B, edit `portal` | PASS, FAIL, FAIL, 3 edits required |
+| E3 | probe exceeds the timeout | `error` |
 
 ## Team
 
 | Dev | Owns | Name |
 |---|---|---|
 | A | `model.py`, `normalize.py`, `detect.py` | |
-| B | `parsing.py`, adapters: Python, then JavaScript | |
-| C | `cli.py`, `config.py`, `source.py`, `risk.py`, then mutator | |
-| D | reports, `examples/`, Docker, README, slides | |
+| B | `parsing.py`, adapters: Python, then JavaScript from hour 5 | |
+| C | `cli.py`, `config.py`, `source.py`, `risk.py`, then experiment | |
+| D | reports and compare view, `examples/` with probes, Docker, README, slides | |
 
-Each owner writes tests for their modules. A joins C on the mutator.
+Each owner writes tests for their modules. A joins C on the experiment.
 The HTML report uses the Oleander palette (https://palette.vkarach.com/).
 
 ## Timeline
@@ -187,9 +221,10 @@ The HTML report uses the Oleander palette (https://palette.vkarach.com/).
 | Hours | Work | Checkpoint |
 |---|---|---|
 | 0-2 | contracts, project skeleton, examples | everyone can run tests |
-| 2-8 | modules in parallel, Python only | duplicates found end to end in Python |
-| 8-12 | JavaScript adapter, drift, `--base`, HTML report | all acceptance cases pass |
-| 12-17 | phase 2 | mutator demo works or is dropped |
+| 2-5 | modules in parallel, Python | Python adapter passes contract tests |
+| 5-8 | Python end to end, JavaScript adapter | Python duplicates found, JavaScript basics parse |
+| 8-12 | JavaScript cases, drift, `--base`, `compare`, HTML report | all acceptance cases pass |
+| 12-17 | phase 2 | PASS/FAIL table for patch A and B, or dropped |
 | 17-19 | fixes, Docker, rerun on another laptop | feature freeze at 19 |
 | 19-24 | README, slides, two rehearsals | submission |
 
@@ -206,15 +241,17 @@ to confirm it misses the short copies.
 
 | Risk | Response |
 |---|---|
-| similar but intentionally different rules reported as drift | show the difference, reviewer decides, thresholds in config |
+| intentionally different rules reported as drift | show the difference, reviewer decides, thresholds in config |
 | JavaScript adapter takes longer than planned | drop TypeScript, delay phase 2 |
-| drift missed on very short rules | state the 2 shared terms limit in the report docs |
+| drift missed on very short rules | state the term limits in the report docs |
+| experiment needs probes the tool cannot invent | demo ships them, the static report works without them |
 
 ## Later ideas
 
-- change experiment: AI proposes a new requirement and tests, saved as files and
-  reviewed by a person, then the tool measures how many places must change
+- mutator: break a found copy and check whether existing tests notice
+- Z3: formal equivalence and counterexamples, needs a new dependency, translation
+  of trees into formulas and type assumptions the syntax does not give
 - GitHub Action
 
-AI never changes the risk level. Its answers are saved to files, and the tool
-works fully without it.
+AI never changes the risk level. Its answers and drafted experiment inputs are
+saved to files, and the tool works fully without it.
