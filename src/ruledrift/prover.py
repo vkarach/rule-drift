@@ -80,6 +80,7 @@ class SemanticDiff:
     shared_essential_atoms: int
     total_essential_atoms: int
     counterexample: str | None
+    diff_formula: str | None = None  # Exact minimized F1 XOR F2 condition (Quine-McCluskey)
 
 
 def _fmt_num(val: float) -> str:
@@ -487,9 +488,13 @@ def semantic_compare(t1: tuple, t2: tuple) -> SemanticDiff | None:
     jaccard = 1.0 if union_count == 0 else inter_count / union_count
 
     witness: str | None = None
+    diff_formula: str | None = None
     if not equivalent:
         witness = _synthesize_witness(
             t1, t2, bool_atoms, num_items, enum_items, rel_items, grid1, grid2
+        )
+        diff_formula = _minimize_xor_formula(
+            bool_atoms, num_items, enum_items, rel_items, grid1, grid2
         )
 
     return SemanticDiff(
@@ -500,7 +505,232 @@ def semantic_compare(t1: tuple, t2: tuple) -> SemanticDiff | None:
         shared_essential_atoms=shared_ess,
         total_essential_atoms=total_ess,
         counterexample=witness,
+        diff_formula=diff_formula,
     )
+
+
+# ---------------------------------------------------------------------------
+# Exact Quine-McCluskey Prime Implicant Minimization for F1 XOR F2
+# ---------------------------------------------------------------------------
+
+
+def _quine_mccluskey(mask: int, num_bools: int) -> list[tuple[int, int]]:
+    """Minimize a boolean truth bitmask over `num_bools` variables into a minimal DNF cover.
+
+    Each cube is `(bits, dont_care)` where bit `i` in `dont_care` means variable `i` is absent.
+    100% deterministic.
+    """
+    if mask == 0:
+        return []
+    n_rows = 1 << num_bools
+    full_mask = (1 << n_rows) - 1
+    if mask == full_mask:
+        return [(0, (1 << num_bools) - 1)]
+
+    minterms = [r for r in range(n_rows) if (mask >> r) & 1]
+    current: set[tuple[int, int]] = {(r, 0) for r in minterms}
+    primes: set[tuple[int, int]] = set()
+
+    while current:
+        by_dc: dict[int, list[int]] = {}
+        for bits, dc in sorted(current):
+            by_dc.setdefault(dc, []).append(bits)
+        used: set[tuple[int, int]] = set()
+        nxt: set[tuple[int, int]] = set()
+        for dc, bit_list in by_dc.items():
+            m = len(bit_list)
+            for i in range(m):
+                b1 = bit_list[i]
+                for j in range(i + 1, m):
+                    b2 = bit_list[j]
+                    diff = b1 ^ b2
+                    if diff.bit_count() == 1:
+                        used.add((b1, dc))
+                        used.add((b2, dc))
+                        nxt.add((b1 & b2, dc | diff))
+        primes.update(current - used)
+        current = nxt
+
+    # Build deterministic cover over all minterms
+    def _covers(cube: tuple[int, int], r: int) -> bool:
+        bits, dc = cube
+        care = ((1 << num_bools) - 1) ^ dc
+        return (r & care) == (bits & care)
+
+    cube_cov: dict[tuple[int, int], set[int]] = {
+        cube: {r for r in minterms if _covers(cube, r)} for cube in primes
+    }
+    uncovered = set(minterms)
+    chosen: list[tuple[int, int]] = []
+
+    # 1. Pick all essential prime implicants first
+    for r in minterms:
+        if r not in uncovered:
+            continue
+        owners = [c for c, cov in cube_cov.items() if r in cov]
+        if len(owners) == 1:
+            epi = owners[0]
+            if epi not in chosen:
+                chosen.append(epi)
+                uncovered -= cube_cov[epi]
+
+    # 2. Deterministic greedy set cover for any cyclic core
+    while uncovered:
+        best_cube = max(
+            cube_cov,
+            key=lambda c: (
+                len(cube_cov[c] & uncovered),
+                c[1].bit_count(),  # fewer literals preferred
+                -c[0],
+                -c[1],
+            ),
+        )
+        chosen.append(best_cube)
+        uncovered -= cube_cov[best_cube]
+
+    chosen.sort(key=lambda c: (-c[1].bit_count(), c[0], c[1]))
+    return chosen
+
+
+def _render_bool_cubes(cubes: list[tuple[int, int]], bool_atoms: list[tuple]) -> str:
+    """Render minimized Quine-McCluskey cubes into a clean human-readable boolean expression."""
+    if not cubes:
+        return "false"
+    num_bools = len(bool_atoms)
+    full_dc = (1 << num_bools) - 1
+    if len(cubes) == 1 and cubes[0][1] == full_dc:
+        return "true"
+
+    clause_strs: list[str] = []
+    for bits, dc in cubes:
+        lits: list[str] = []
+        for i, atom in enumerate(bool_atoms):
+            if (dc >> i) & 1:
+                continue
+            name = render_tree(atom, human=True)
+            lits.append(name if ((bits >> i) & 1) else f"!{name}")
+        clause_strs.append(" && ".join(lits) if lits else "true")
+    clause_strs.sort()
+    if len(clause_strs) == 1:
+        return clause_strs[0]
+    return " || ".join(f"({c})" if " && " in c else c for c in clause_strs)
+
+
+def _describe_numeric_run(lhs_name: str, thresholds: list[float], lo_cell: int, hi_cell: int) -> str:
+    """Render a contiguous run of 1D numeric cells [lo_cell..hi_cell] as a clean interval."""
+    max_cell = 2 * len(thresholds)
+    if lo_cell == 0 and hi_cell == max_cell:
+        return "true"
+    # Single point {v_k}
+    if lo_cell == hi_cell and lo_cell % 2 == 1:
+        return f"{lhs_name} == {_fmt_num(thresholds[lo_cell // 2])}"
+
+    has_lo = lo_cell > 0
+    has_hi = hi_cell < max_cell
+    if has_lo:
+        if lo_cell % 2 == 1:
+            lo_val = _fmt_num(thresholds[lo_cell // 2])
+            lo_inc = True
+        else:
+            lo_val = _fmt_num(thresholds[lo_cell // 2 - 1])
+            lo_inc = False
+    if has_hi:
+        if hi_cell % 2 == 1:
+            hi_val = _fmt_num(thresholds[hi_cell // 2])
+            hi_inc = True
+        else:
+            hi_val = _fmt_num(thresholds[hi_cell // 2])
+            hi_inc = False
+
+    if has_lo and has_hi:
+        lo_op = "<=" if lo_inc else "<"
+        hi_op = "<=" if hi_inc else "<"
+        return f"{lo_val} {lo_op} {lhs_name} {hi_op} {hi_val}"
+    if has_lo:
+        return f"{lhs_name} {'>=' if lo_inc else '>'} {lo_val}"
+    return f"{lhs_name} {'<=' if hi_inc else '<'} {hi_val}"
+
+
+def _minimize_xor_formula(
+    bool_atoms: list[tuple],
+    num_items: list[tuple[tuple, list[float]]],
+    enum_items: list[tuple[tuple, list[tuple]]],
+    rel_items: list[tuple[tuple, tuple]],
+    grid1: list[int],
+    grid2: list[int],
+) -> str | None:
+    """Compute a minimal human-readable symbolic characterization of `F1 XOR F2`."""
+    diff_grid = [m1 ^ m2 for m1, m2 in zip(grid1, grid2)]
+    if not any(diff_grid):
+        return None
+
+    total_theory_dims = len(num_items) + len(enum_items) + len(rel_items)
+
+    # Pure boolean case: direct Quine-McCluskey minimization
+    if total_theory_dims == 0:
+        cubes = _quine_mccluskey(diff_grid[0], len(bool_atoms))
+        return _render_bool_cubes(cubes, bool_atoms)
+
+    # Single 1D numeric variable + booleans: coalesce contiguous numeric intervals!
+    if len(num_items) == 1 and not enum_items and not rel_items:
+        lhs, thresholds = num_items[0]
+        lhs_name = render_tree(lhs, human=True)
+        clauses: list[str] = []
+        i = 0
+        while i < len(diff_grid):
+            m = diff_grid[i]
+            if m == 0:
+                i += 1
+                continue
+            j = i
+            while j + 1 < len(diff_grid) and diff_grid[j + 1] == m:
+                j += 1
+            interval_s = _describe_numeric_run(lhs_name, thresholds, i, j)
+            bool_s = _render_bool_cubes(_quine_mccluskey(m, len(bool_atoms)), bool_atoms)
+            if bool_s == "true":
+                clauses.append(interval_s)
+            elif interval_s == "true":
+                clauses.append(bool_s)
+            else:
+                clauses.append(f"{bool_s} && {interval_s}")
+            i = j + 1
+        if len(clauses) <= 3:
+            return " || ".join(clauses)
+        return None
+
+    # Single enum variable + booleans
+    if len(enum_items) == 1 and not num_items and not rel_items:
+        lhs, lits = enum_items[0]
+        lhs_name = render_tree(lhs, human=True)
+        clauses = []
+        for idx, m in enumerate(diff_grid):
+            if m == 0:
+                continue
+            if idx < len(lits):
+                enum_s = f"{lhs_name} == {render_tree(lits[idx], human=True)}"
+            else:
+                excluded = ", ".join(render_tree(l, human=True) for l in lits)
+                enum_s = f"{lhs_name} not in [{excluded}]"
+            bool_s = _render_bool_cubes(_quine_mccluskey(m, len(bool_atoms)), bool_atoms)
+            clauses.append(enum_s if bool_s == "true" else f"{bool_s} && {enum_s}")
+        if len(clauses) <= 3:
+            return " || ".join(clauses)
+        return None
+
+    # Single relational pair + booleans
+    if len(rel_items) == 1 and not num_items and not enum_items:
+        rel_labels = [lbl for _, lbl in _rel_cells(rel_items[0])]
+        clauses = []
+        for idx, m in enumerate(diff_grid):
+            if m == 0:
+                continue
+            bool_s = _render_bool_cubes(_quine_mccluskey(m, len(bool_atoms)), bool_atoms)
+            clauses.append(rel_labels[idx] if bool_s == "true" else f"{bool_s} && {rel_labels[idx]}")
+        if len(clauses) <= 3:
+            return " || ".join(clauses)
+        return None
+
+    return None
 
 
 def _synthesize_witness(

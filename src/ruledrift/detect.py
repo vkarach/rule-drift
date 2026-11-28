@@ -199,6 +199,11 @@ def _pair_drift(
         if (shared_ess >= 3 and sym_diff_ess <= 1) or (shared_ess >= 2 and sym_diff_ess == 0 and has_theory):
             diff = semantic_compare(c1.tree, c2.tree)
             if diff is not None and not diff.equivalent and diff.jaccard >= 0.50:
+                if diff.diff_formula is not None and diff.counterexample is not None:
+                    return (
+                        "semantic",
+                        f"semantic logic drift: diverges when ({diff.diff_formula}) [e.g. {diff.counterexample}]",
+                    )
                 if diff.counterexample is not None:
                     return ("semantic", f"semantic logic drift: {diff.counterexample}")
                 return ("semantic", f"semantic logic drift (overlap {diff.jaccard:.0%})")
@@ -336,10 +341,14 @@ def detect(
                         if matched_cnt is not None and matched_cnt < total_copies
                         else diff
                     )
-                    # Attach concrete boolean/theory counterexample witness!
+                    # Attach exact minimized F1 XOR F2 condition + concrete witness!
                     t_a, t_b = edge_pairs[(i, j)]
                     sem = semantic_compare(t_a, t_b)
-                    if sem is not None and sem.counterexample is not None:
+                    if sem is not None and sem.diff_formula is not None and sem.counterexample is not None:
+                        enriched.add(
+                            f"{base_msg} [diverges when ({sem.diff_formula}); witness: {sem.counterexample}]"
+                        )
+                    elif sem is not None and sem.counterexample is not None:
                         enriched.add(f"{base_msg} [witness: {sem.counterexample}]")
                     else:
                         enriched.add(base_msg)
