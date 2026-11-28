@@ -1,0 +1,35 @@
+"""Compact plain text for an AI coding agent: never colored, same input gives the same bytes."""
+from ..model import Report
+from .text_report import _title, split, verdict
+
+
+def _at(f) -> str:
+    return ", ".join(
+        f"{c.loc.file}:{c.loc.start_line}" + (f" ({c.symbol})" if c.symbol else "") for c in f.locations)
+
+
+def to_agent(report: Report, fail_on: str = "MEDIUM") -> str:
+    judged, older = split(report)
+    state = verdict(report, fail_on)[0].split()[0]  # "INCOMPLETE CHECK" -> INCOMPLETE
+    lines = [f"RULEDRIFT {state} risk={report.risk} problems={len(judged)} fail_on={fail_on}"]
+    lines += [f"cannot read: {path}" for path in report.unreadable]
+    for f in judged:
+        lines.append(f"[{f.rule} {f.risk}] id={f.id} {_title(f)}")
+        lines.append(f"  at: {_at(f)}")
+        if f.locations:
+            lines.append(f"  condition: {f.locations[0].text}")
+        lines += [f"  difference: {d}" for d in f.difference]
+        if f.hint:
+            lines.append(f"  fix: {f.hint}")
+    for f in older:
+        lines.append(f"older, not judged: {f.rule} " + ", ".join(f"{c.loc.file}:{c.loc.start_line}" for c in f.locations))
+    if state == "INCOMPLETE":
+        lines.append("next: some files could not be read; tell a person, this is not a pass.")
+    elif judged and state == "BLOCKED":
+        lines.append("next: fix every problem above, then run the same command again. "
+                     "Never add ids to the ignore list yourself.")
+    elif judged:
+        lines.append("next: problems are below the limit; fix them if cheap, then you can hand the code over.")
+    else:
+        lines.append("next: no problems, you can hand the code over.")
+    return "\n".join(lines) + "\n"
