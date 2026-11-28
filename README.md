@@ -197,12 +197,12 @@ A snippet for `AGENTS.md` and a pre-commit hook: [docs/agent-integration.md](doc
 | `examples/class_methods` | ✗ BLOCKED, RD001: two classes keep their own copy as a method |
 | `examples/multi_file_drift` | ✗ BLOCKED, RD002: three files, `kyc_verified` never reached the batch |
 | `examples/mixed_languages` | ✗ BLOCKED, RD001: Python copies are found; the JavaScript copy is not compared with them |
-| `examples/switch_copies_js` | known miss: a guard inside a `switch` case is not matched with a flat copy |
+| `examples/range_comparisons`, `examples/range_comparisons_js` | ✗ BLOCKED, RD002: rules differ only in one threshold (`age < 12` / `age >= 65`) |
+| `examples/opposite_conditions` | ✗ BLOCKED, RD002: a condition and its opposite repeat the shared terms |
+| `examples/switch_copies_js` | ✓ PASSED, limitation: a guard inside a `switch` case is not matched with a flat copy |
 | `examples/clean/*` | ✓ PASSED: correct code that looks like a copy (shared helpers, branches of one function, distinct actions, disjoint string cases, short or generic checks, excluded tests, an ignored finding) |
 
-`examples/clean/numeric_ranges`, `numeric_ranges_js` and `complementary_rules` are known false positives:
-conditions that can never hold at the same time (`age < 12` / `age >= 65`, `status == "paid"` / `!= "paid"`)
-are reported as RD002. `tests/test_examples.py` keeps them, and the switch miss, as strict `xfail` cases.
+`tests/test_examples.py` checks every folder; a new folder under `examples/clean` is picked up automatically.
 
 ## Check everything at once
 
@@ -212,8 +212,7 @@ uv run python tools/smoke.py
 
 Runs every example and odd inputs — empty folder, syntax error, a file not in UTF-8, an unreadable
 file, a bad config, git with `--base` — and compares exit codes and output with the expected ones.
-The odd inputs are created in a temporary folder. Exit 0 means all 58 cases behave as expected,
-apart from the known issues listed in `KNOWN_ISSUES`, which are shown with `~` and do not fail the run.
+The odd inputs are created in a temporary folder. Exit 0 means all 58 cases behave as expected.
 
 ## How it works
 

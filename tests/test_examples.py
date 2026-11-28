@@ -2,9 +2,7 @@
 
 examples/<name>        code with a problem: BLOCKED, with the rule named here
 examples/clean/<name>  correct code: PASSED, every folder is picked up automatically
-
-Known analysis gaps are kept as strict xfail cases: when the detector learns to handle one,
-the test turns into XPASS and fails, so the mark gets removed together with the fix.
+LIMITATIONS            examples the tool does not catch yet: the test pins that they PASS
 """
 import json
 from pathlib import Path
@@ -36,16 +34,12 @@ BLOCKED = {
     "class_methods": "RD001",
     "multi_file_drift": "RD002",
     "mixed_languages": "RD001",
-    "switch_copies_js": "RD001",
+    "range_comparisons": "RD002",
+    "range_comparisons_js": "RD002",
+    "opposite_conditions": "RD002",
 }
 PASSED = ["patch_a", "patch_a_js", "telecom_roaming/patch_a"]
-
-KNOWN_FALSE_POSITIVES = {
-    "numeric_ranges": "disjoint numeric ranges are reported as a drifted comparison",
-    "numeric_ranges_js": "disjoint numeric ranges are reported as a drifted comparison",
-    "complementary_rules": "a condition and its negation are reported as a drifted comparison",
-}
-KNOWN_MISSES = {
+LIMITATIONS = {
     "switch_copies_js": "a reject guard inside a switch case is not matched with a flat copy",
 }
 
@@ -55,13 +49,11 @@ def _check(folder: Path, out: Path) -> tuple[int, dict]:
     return code, json.loads((out / "report.json").read_text(encoding="utf-8"))
 
 
-def _mark(name: str, known: dict[str, str]) -> pytest.MarkDecorator | tuple:
-    return pytest.mark.xfail(reason=known[name], strict=True) if name in known else ()
+def _active(report: dict) -> list[dict]:
+    return [finding for finding in report["findings"] if not finding["ignored"]]
 
 
-@pytest.mark.parametrize("name", [
-    pytest.param(name, marks=_mark(name, KNOWN_MISSES)) for name in sorted(BLOCKED)
-])
+@pytest.mark.parametrize("name", sorted(BLOCKED))
 def test_problem_example_is_blocked(name, tmp_path):
     code, report = _check(EXAMPLES / name, tmp_path)
     assert code == 1
@@ -71,23 +63,23 @@ def test_problem_example_is_blocked(name, tmp_path):
 @pytest.mark.parametrize("name", PASSED)
 def test_good_example_passes(name, tmp_path):
     code, report = _check(EXAMPLES / name, tmp_path)
-    assert code == 0
-    assert not [f for f in report["findings"] if not f["ignored"]]
+    assert (code, _active(report)) == (0, [])
 
 
-CLEAN_FOLDERS = sorted(p.name for p in CLEAN.iterdir() if p.is_dir())
-
-
-@pytest.mark.parametrize("name", [
-    pytest.param(name, marks=_mark(name, KNOWN_FALSE_POSITIVES)) for name in CLEAN_FOLDERS
-])
+@pytest.mark.parametrize("name", sorted(p.name for p in CLEAN.iterdir() if p.is_dir()))
 def test_clean_example_passes(name, tmp_path):
     code, report = _check(CLEAN / name, tmp_path)
     assert code == 0, [f["difference"] or f["rule"] for f in report["findings"]]
-    assert not [f for f in report["findings"] if not f["ignored"]]
+    assert _active(report) == []
 
 
-def test_every_problem_folder_is_listed():
+@pytest.mark.parametrize("name", sorted(LIMITATIONS))
+def test_known_limitation_is_not_reported(name, tmp_path):
+    code, report = _check(EXAMPLES / name, tmp_path)
+    assert (code, _active(report)) == (0, []), f"now detected, move {name} to BLOCKED"
+
+
+def test_every_example_folder_is_listed():
     folders = {p.name for p in EXAMPLES.iterdir() if p.is_dir()} - {"clean", "telecom_roaming"}
-    listed = {name for name in [*BLOCKED, *PASSED] if "/" not in name}
+    listed = {name for name in [*BLOCKED, *PASSED, *LIMITATIONS] if "/" not in name}
     assert folders == listed

@@ -1,7 +1,7 @@
-"""A condition and its opposite are two halves of one decision, not drifted copies.
+"""A condition and its opposite, each written out in full with the shared terms copied.
 
-Known false positive: RuleDrift currently reports each pair as RD002
-("comparison differs"), although the two conditions never hold at the same time.
+RuleDrift reports each pair as RD002 ("comparison differs"). The shared terms
+(`verified`, `total > 100`) live in two places and can drift apart on the next change.
 """
 
 

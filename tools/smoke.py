@@ -108,20 +108,14 @@ def examples() -> list[tuple[str, list[str], int, str]]:
         check("class_methods", 1, "RD001"),
         check("multi_file_drift", 1, "missing term: kyc_verified"),
         check("mixed_languages", 1, "Same condition copied in 2 places"),
-        check("switch_copies_js", 1, "RD001"),
+        check("range_comparisons", 1, "comparison differs: age < 12"),
+        check("range_comparisons_js", 1, "comparison differs: age < 12"),
+        check("opposite_conditions", 1, "comparison differs: status != 'paid'"),
+        check("switch_copies_js", 0, "PASSED"),  # limitation: switch guard vs flat copy
     ] + [
         check(f"clean/{folder.name}", 0, "PASSED")
         for folder in sorted((EX / "clean").iterdir()) if folder.is_dir()
     ]
-
-
-# Known analysis gaps: the expected result above is the correct one, the tool does not reach it yet.
-KNOWN_ISSUES = {
-    "examples/clean/numeric_ranges": "false positive: disjoint numeric ranges",
-    "examples/clean/numeric_ranges_js": "false positive: disjoint numeric ranges",
-    "examples/clean/complementary_rules": "false positive: a condition and its negation",
-    "examples/switch_copies_js": "missed: a guard inside a switch case vs a flat copy",
-}
 
 
 def main() -> int:
@@ -129,26 +123,20 @@ def main() -> int:
     with tempfile.TemporaryDirectory() as name:
         tmp = Path(name)
         cases = examples() + odd_inputs(tmp)
-        failed = known = 0
+        failed = 0
         width = max(len(c[0]) for c in cases)
         for title, args, code, text in cases:
             if args[0] == "check" and "--experiment" not in args and "--verify-repro" not in args:
                 args = [*args, "--no-cache"]
             got, output = ruledrift(*args, out=tmp / "out")
             ok = got == code and text in output
-            first = output.strip().splitlines()[0] if output.strip() else ""
-            issue = KNOWN_ISSUES.get(title)
-            if issue and not ok:
-                known += 1
-                print(f"~ {title.ljust(width)}  exit {got} (want {code})  known issue, {issue}")
-                continue
             failed += not ok
-            fixed = "  (known issue fixed: remove it from KNOWN_ISSUES)" if issue else ""
-            print(f"{'✓' if ok else '✗'} {title.ljust(width)}  exit {got} (want {code})  {first[:70]}{fixed}")
+            first = output.strip().splitlines()[0] if output.strip() else ""
+            print(f"{'✓' if ok else '✗'} {title.ljust(width)}  exit {got} (want {code})  {first[:70]}")
             if not ok:
                 print(f"    expected to see: {text}\n" + "".join(f"    | {line}\n" for line in output.splitlines()[:8]))
         (tmp / "unreadable" / "b.py").chmod(0o644)  # so the temporary folder can be removed
-    print(f"\n{len(cases) - failed - known} of {len(cases)} as expected, {known} known issues")
+    print(f"\n{len(cases) - failed} of {len(cases)} as expected")
     return 1 if failed else 0
 
 

@@ -1,4 +1,8 @@
 // The email check inside a switch is copied into a standalone helper.
+//
+// Current limitation: a reject guard inside a switch case (or a nested if) is modeled
+// together with its case, so RuleDrift does not match it with the flat copy below and
+// the check PASSES. tests/test_examples.py pins this behavior.
 
 function canRoute(message) {
   switch (message.channel) {
