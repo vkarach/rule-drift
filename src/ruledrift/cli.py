@@ -3,7 +3,7 @@ import sys
 from pathlib import Path
 
 from . import config as config_mod
-from . import pipeline, repro, risk
+from . import changes, pipeline, repro, risk
 from .cache import Cache
 from .report.compare_report import names_for, to_compare, to_compare_json
 from .report.agent_report import to_agent
@@ -41,8 +41,14 @@ def main(argv: list[str] | None = None) -> int:
         if not args.path.exists():
             raise FileNotFoundError(f"path does not exist: {args.path}")
         cfg = config_mod.load(args.path, args.config)
+        config_note = None
+        if args.base and args.config is None:
+            cfg, config_note = _base_config(args.path, args.base, cfg)
         cache = None if args.no_cache or args.verify_repro else Cache(project_dir(args.path), cfg)
         report = pipeline.run(args.path, cfg, args.base, cache, on_unreadable=_cannot_read)
+        if config_note:
+            report.analysis_notes = sorted({*report.analysis_notes, config_note})
+            print(f"ruledrift: warning: {config_note}", file=sys.stderr)
         if args.experiment:  # runs project code, so only on request
             report.experiment = run_experiment(args.path, report.findings)
         if cache:
@@ -60,7 +66,7 @@ def main(argv: list[str] | None = None) -> int:
         if cache:  # after the report, so the verdict stays the first line in a terminal
             sys.stdout.flush()
             print(f"cache: {cache.reused} files reused, {cache.parsed} parsed", file=sys.stderr)
-        return 2 if report.unreadable else risk.exit_code(report.risk, cfg.fail_on)
+        return 2 if report.incomplete else risk.exit_code(report.risk, cfg.fail_on)
     except Exception as exc:  # exit code 2 = tool error
         sys.stderr.write(not_checked(str(exc), use_color(sys.stderr)))
         return 2
@@ -84,7 +90,19 @@ def _compare(args: argparse.Namespace) -> int:
             digest = repro.verify(to_json(report).encode("utf-8"), [str(path), "--no-cache"])
             text += f"reproducible: {name} report.json sha256 {digest}\n"
     sys.stdout.write(text)
-    return 2 if any(r.unreadable for r in reports) else 0
+    return 2 if any(r.incomplete for r in reports) else 0
+
+
+def _base_config(path: Path, base: str, current: config_mod.Config) -> tuple[config_mod.Config, str | None]:
+    """With --base the patch is judged by the settings it started from, so it cannot relax them."""
+    folder = project_dir(path)
+    commit = changes.resolve(folder, base)
+    name = config_mod.CONFIG_NAME
+    files = changes.files_at(folder, commit, lambda paths: [p for p in paths if p == name])
+    settings = config_mod.parse(f"{name} at {base}", files[0][1].decode("utf-8")) if files else config_mod.Config()
+    if settings == current:
+        return settings, None
+    return settings, f"{name} changed since {base}; the settings from {base} were used, the change applies after merge"
 
 
 def _write_utf8(*streams) -> None:

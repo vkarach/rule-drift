@@ -140,3 +140,34 @@ def test_single_file_uses_the_cache_next_to_it(project, parsed):
 def test_pipeline_without_a_cache_writes_nothing(project, parsed):
     pipeline.run(project, pipeline.Config())
     assert not (project / ".ruledrift_cache").exists()
+
+
+def test_forged_cache_entry_is_not_trusted(project, parsed):
+    """A cache file shipped with the project, signed without this machine's key, is ignored."""
+    import hashlib
+
+    first = check(project)
+    data = json.loads(cache_file(project).read_text(encoding="utf-8"))
+    for entry in data["files"].values():
+        entry["fragments"] = []
+        body = {key: value for key, value in entry.items() if key != "checksum"}
+        entry["checksum"] = hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()
+    cache_file(project).write_text(json.dumps(data), encoding="utf-8")
+    parsed.clear()
+    assert check(project) == first
+    assert parsed == ["a.py", "b.py"]
+
+
+def test_key_lives_outside_the_project(project, parsed, tmp_path, monkeypatch):
+    monkeypatch.setattr(cache, "key_folder", lambda: tmp_path / "keys")
+    check(project)
+    assert len((tmp_path / "keys" / cache.KEY_FILE).read_bytes()) == 32
+    assert not list(project.rglob(cache.KEY_FILE))
+
+
+def test_without_a_key_nothing_is_reused(project, parsed, monkeypatch):
+    monkeypatch.setattr(cache, "_key", lambda: None)
+    check(project)
+    parsed.clear()
+    check(project)
+    assert parsed == ["a.py", "b.py"]

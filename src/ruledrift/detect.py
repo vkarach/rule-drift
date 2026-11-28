@@ -452,13 +452,18 @@ def detect(
     # 1. Normalize and filter by min_terms (applied last per Plan L141) and domain anchor (A7)
     eligible: list[_NormItem] = []
     for frag in fragments:
-        norm_tree, names = normalize_with_names(frag)
-        if not norm_tree or count_terms(norm_tree) < min_terms:
+        try:
+            norm_tree, names = normalize_with_names(frag)
+            if not norm_tree or count_terms(norm_tree) < min_terms:
+                continue
+            if not has_domain_anchor(norm_tree):
+                continue
+            canonical = render_tree(norm_tree)
+            sem_fp = semantic_fingerprint(norm_tree)
+        except RecursionError:
+            if notes is not None:
+                notes.append(f"critical: {frag.loc.file}:{frag.loc.start_line}: condition nested too deeply, not analysed")
             continue
-        if not has_domain_anchor(norm_tree):
-            continue
-        canonical = render_tree(norm_tree)
-        sem_fp = semantic_fingerprint(norm_tree)
         # Skip vacuous tautologies/contradictions (0 essential atoms)
         if sem_fp is not None and len(sem_fp.essential_atoms) == 0:
             continue

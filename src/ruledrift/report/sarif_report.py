@@ -43,9 +43,10 @@ def to_sarif(report: Report) -> str:
                             "informationUri": "https://github.com/vkarach/rule-drift", "rules": rules}},
         "results": results,
         "invocations": [{
-            "executionSuccessful": not report.unreadable,
+            "executionSuccessful": not report.incomplete,
             "toolExecutionNotifications": [
-                {"level": "error", "message": {"text": f"cannot read: {p}"}} for p in report.unreadable],
+                {"level": "error", "message": {"text": f"cannot read: {p}"}} for p in report.unreadable] + [
+                {"level": "error", "message": {"text": f"critical: {c}"}} for c in report.critical],
         }],
     }
     if report.coverage:

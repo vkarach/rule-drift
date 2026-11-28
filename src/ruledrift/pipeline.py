@@ -10,6 +10,7 @@ from .model import Finding, Fragment, Report
 from .normalize import count_terms, has_domain_anchor, normalize, render_tree
 from .parsing import EXTENSIONS, has_syntax_error, parse
 from .source import OnError, discover, project_dir, select
+from .adapters._syntax import CRITICAL
 
 
 def run(
@@ -58,6 +59,8 @@ def run(
     coverage = {"files_read": files_read, "extracted": len(fragments), "eligible": 0}
     findings = detect.detect(fragments, config.min_terms, ignored_ids=frozenset(config.ignore),
                              previous=prior, coverage=coverage, notes=notes)
+    critical = sorted({note.removeprefix(CRITICAL) for note in notes if note.startswith(CRITICAL)})
+    notes = [note for note in notes if not note.startswith(CRITICAL)]
     if commit:
         changed = changes.changed_lines(folder, commit, skip=unreadable)
         findings = _against_base(findings, changed, base_rules)
@@ -72,13 +75,17 @@ def run(
         base=commit,
         analysis_notes=sorted(set(notes)),
         coverage=coverage,
+        critical=critical,
     )
 
 
 def _extract(language: str, file: str, source: bytes) -> tuple[list[Fragment], bool, list[str]]:
     tree = parse(language, source)
     notes: list[str] = []
-    found = adapters.extract(language, file, tree, source, notes=notes)
+    try:
+        found = adapters.extract(language, file, tree, source, notes=notes)
+    except RecursionError:
+        return [], True, [f"{CRITICAL}{file}: nested too deeply, the file was not analysed"]
     return found, has_syntax_error(language, tree), notes
 
 

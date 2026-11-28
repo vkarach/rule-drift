@@ -6,7 +6,7 @@ from typing import Literal
 from tree_sitter import Node, Tree
 
 from ..model import Fragment, Location
-from ._syntax import boolean_operands, guard_group, if_context, syntax_tokens
+from ._syntax import CRITICAL, MAX_NEGATIONS, boolean_operands, guard_group, if_context, negation_run, syntax_tokens
 from ._syntax import source_text as _text
 from ._syntax import unwrap_parentheses as _unwrap
 from ._syntax import walk as _walk
@@ -98,8 +98,19 @@ def extract(file: str, tree: Tree, source: bytes, notes: list[str] | None = None
                     expressions = [definition]
                 elif _text(expressions[0], source) in local_names:
                     note(node, "branch variable treated symbolically")
-            fragments.append(_fragment(file, source, symbol, local_names, context, expressions,
-                                       form, decision, node.start_point.row + 1))
+            line = node.start_point.row + 1
+            run = negation_run([*expressions, *(outer for outer, _ in context)], _negated)
+            if run > MAX_NEGATIONS:
+                if notes is not None:
+                    notes.append(f"{CRITICAL}{file}:{line}: {run} negations in a row (limit {MAX_NEGATIONS}), "
+                                 "condition not analysed")
+                continue
+            try:
+                fragments.append(_fragment(file, source, symbol, local_names, context, expressions,
+                                           form, decision, line))
+            except RecursionError:
+                if notes is not None:
+                    notes.append(f"{CRITICAL}{file}:{line}: condition nested too deeply, not analysed")
     return fragments
 
 
@@ -191,6 +202,10 @@ def _value_predicates(node: Node, source: bytes, local_names: set[str], note: _N
     if inner.type == "call":
         note(node, "call result treated symbolically")
     return [(expressions, "accept", "")] if expressions else []
+
+
+def _negated(node: Node) -> Node | None:
+    return node.child_by_field_name("argument") if node.type == "not_operator" else None
 
 
 def _statements(body: Node | None) -> list[Node]:

@@ -37,7 +37,12 @@ def load(root: Path, explicit: Path | None = None) -> Config:
     path = explicit or project_dir(root) / CONFIG_NAME
     if explicit is None and not path.is_file():
         return Config()
-    data = tomllib.loads(path.read_text(encoding="utf-8"))
+    return parse(path, path.read_text(encoding="utf-8"))
+
+
+def parse(path: Path | str, text: str) -> Config:
+    """Settings from the text of a ruledrift.toml; `path` only names it in error messages."""
+    data = tomllib.loads(text)
     unknown = sorted(set(data) - set(Config.__dataclass_fields__))
     if unknown:
         raise ValueError(f"{path}: unknown settings: {', '.join(unknown)}")

@@ -5,7 +5,7 @@ from typing import Literal
 from tree_sitter import Node, Tree
 
 from ..model import Fragment, Location
-from ._syntax import boolean_operands, guard_group, if_context, syntax_tokens
+from ._syntax import CRITICAL, MAX_NEGATIONS, boolean_operands, guard_group, if_context, negation_run, syntax_tokens
 from ._syntax import source_text as _text
 from ._syntax import unwrap_parentheses as _unwrap
 from ._syntax import walk
@@ -60,20 +60,32 @@ def extract(file: str, tree: Tree, source: bytes, notes: list[str] | None = None
             expressions = [expression]
 
         first, last = expressions[0], expressions[-1]
+        line = node.start_point.row + 1
+        run = negation_run([*expressions, *(outer for outer, _ in context)], _negated)
+        if run > MAX_NEGATIONS:
+            if notes is not None:
+                notes.append(f"{CRITICAL}{file}:{line}: {run} negations in a row (limit {MAX_NEGATIONS}), "
+                             "condition not analysed")
+            continue
         bindings: dict[tuple[str, Node], str] = {}
 
         def lower(expression: Node) -> tuple | str:
             local_names, properties = _local_names(expression, source, scope_names)
             return _condition_tree(expression, source, local_names, bindings, properties)
 
-        outer = []
-        for predicate, positive in context:
-            term = lower(predicate)
-            outer.append(term if positive else ("not", term))
-        if switch is not None:
-            selector, value = switch
-            outer.append(("cmp", "==", lower(selector), lower(value)))
-        terms = [lower(expression) for expression in expressions]
+        try:
+            outer = []
+            for predicate, positive in context:
+                term = lower(predicate)
+                outer.append(term if positive else ("not", term))
+            if switch is not None:
+                selector, value = switch
+                outer.append(("cmp", "==", lower(selector), lower(value)))
+            terms = [lower(expression) for expression in expressions]
+        except RecursionError:
+            if notes is not None:
+                notes.append(f"{CRITICAL}{file}:{line}: condition nested too deeply, not analysed")
+            continue
         condition = terms[0] if len(terms) == 1 else ("or", *terms)
         if outer:
             condition = ("and", *outer, condition)
@@ -94,6 +106,11 @@ def extract(file: str, tree: Tree, source: bytes, notes: list[str] | None = None
             text=" || ".join(_text(expression, source) for expression in expressions),
         ))
     return fragments
+
+
+def _negated(node: Node) -> Node | None:
+    operator = node.child_by_field_name("operator") if node.type == "unary_expression" else None
+    return node.child_by_field_name("argument") if operator is not None and operator.type == "!" else None
 
 
 def _first_child(node: Node) -> Node | None:
