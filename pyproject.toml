@@ -16,6 +16,10 @@ ruledrift = "ruledrift.cli:main"
 
 [dependency-groups]
 dev = ["pytest>=8"]
+metrics = ["coverage>=7.10", "crapper"]
+
+[tool.uv.sources]
+crapper = { git = "https://github.com/unclebob/crapper.git", rev = "fdd0c01387e4211c74b23c2cdd11c06d90883838" }
 
 [build-system]
 requires = ["hatchling"]

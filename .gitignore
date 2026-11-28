@@ -10,6 +10,8 @@ dist/
 .ruff_cache/
 .mypy_cache/
 .coverage
+/target/coverage/python/
+/.metrics/crap.edn
 htmlcov/
 node_modules/
 reports/
