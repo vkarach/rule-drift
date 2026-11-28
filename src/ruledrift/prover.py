@@ -81,6 +81,7 @@ class SemanticDiff:
     total_essential_atoms: int
     counterexample: str | None
     diff_formula: str | None = None  # Exact minimized F1 XOR F2 condition (Quine-McCluskey)
+    witness_values: tuple[tuple[str, object], ...] | None = None  # Structured concrete assignment
 
     @property
     def compact_witness(self) -> str | None:
@@ -495,9 +496,10 @@ def semantic_compare(t1: tuple, t2: tuple) -> SemanticDiff | None:
     jaccard = 1.0 if union_count == 0 else inter_count / union_count
 
     witness: str | None = None
+    witness_values: tuple[tuple[str, object], ...] | None = None
     diff_formula: str | None = None
     if not equivalent:
-        witness = _synthesize_witness(
+        witness, witness_values = _synthesize_witness(
             t1, t2, bool_atoms, num_items, enum_items, rel_items, grid1, grid2
         )
         diff_formula = _minimize_xor_formula(
@@ -513,6 +515,7 @@ def semantic_compare(t1: tuple, t2: tuple) -> SemanticDiff | None:
         total_essential_atoms=total_ess,
         counterexample=witness,
         diff_formula=diff_formula,
+        witness_values=witness_values,
     )
 
 
@@ -749,12 +752,12 @@ def _synthesize_witness(
     rel_items: list[tuple[tuple, tuple]],
     grid1: list[int],
     grid2: list[int],
-) -> str | None:
+) -> tuple[str | None, tuple[tuple[str, object], ...] | None]:
     num_cell_lists = [_numeric_cells(vs) for _, vs in num_items]
     enum_cell_lists = [_enum_cells(lits) for _, lits in enum_items]
     rel_cell_lists = [_rel_cells(pair) for pair in rel_items]
 
-    best: tuple[int, int, int, str] | None = None
+    best: tuple[int, int, int, str, tuple[tuple[str, object], ...]] | None = None
     cell_idx = 0
     n_rows = 1 << len(bool_atoms)
     s1 = render_tree(t1, human=True)
@@ -769,7 +772,6 @@ def _synthesize_witness(
                         0 if float(num_combo[i][0]).is_integer() else 1
                         for i in range(len(num_items))
                     )
-                    # Prefer concrete enum literals over `<other>` and exact equality `==` over `<`/`>`
                     other_penalty = sum(
                         1 if enum_combo[i][0] is None else 0
                         for i in range(len(enum_items))
@@ -781,27 +783,48 @@ def _synthesize_witness(
                         if (diff_mask >> r) & 1:
                             hamming = r.bit_count()
                             parts: list[str] = []
+                            kv: dict[str, object] = {}
                             for i in range(len(num_items)):
-                                parts.append(
-                                    f"{render_tree(num_items[i][0], human=True)}={num_combo[i][1]}"
-                                )
+                                name = render_tree(num_items[i][0], human=True)
+                                raw_v = num_combo[i][0]
+                                concrete_v: object = int(raw_v) if float(raw_v).is_integer() else raw_v
+                                parts.append(f"{name}={num_combo[i][1]}")
+                                kv[name] = concrete_v
                             for i in range(len(enum_items)):
-                                parts.append(
-                                    f"{render_tree(enum_items[i][0], human=True)}={enum_combo[i][1]}"
-                                )
+                                name = render_tree(enum_items[i][0], human=True)
+                                lit = enum_combo[i][0]
+                                parts.append(f"{name}={enum_combo[i][1]}")
+                                kv[name] = "__other__" if lit is None else lit[2]
                             for i in range(len(rel_items)):
                                 parts.append(rel_combo[i][1])
+                                l_name = render_tree(rel_items[i][0], human=True)
+                                r_name = render_tree(rel_items[i][1], human=True)
+                                sign = rel_combo[i][0]
+                                if sign < 0:
+                                    kv.setdefault(l_name, 10)
+                                    kv.setdefault(r_name, 20)
+                                elif sign == 0:
+                                    kv.setdefault(l_name, 10)
+                                    kv.setdefault(r_name, 10)
+                                else:
+                                    kv.setdefault(l_name, 20)
+                                    kv.setdefault(r_name, 10)
                             for i, atom in enumerate(bool_atoms):
-                                val_s = "true" if ((r >> i) & 1) else "false"
-                                parts.append(f"{render_tree(atom, human=True)}={val_s}")
+                                name = render_tree(atom, human=True)
+                                bval = bool((r >> i) & 1)
+                                parts.append(f"{name}={'true' if bval else 'false'}")
+                                kv[name] = bval
                             parts.sort()
                             val1 = bool((grid1[cell_idx] >> r) & 1)
                             passes = s1 if val1 else s2
                             fails = s2 if val1 else s1
                             desc = f"{', '.join(parts)} -> satisfies '{passes}', fails '{fails}'"
-                            cand_key = (frac_penalty, other_penalty, hamming, desc)
-                            if best is None or cand_key < best:
+                            values_tuple = tuple(sorted(kv.items()))
+                            cand_key = (frac_penalty, other_penalty, hamming, desc, values_tuple)
+                            if best is None or cand_key[:4] < best[:4]:
                                 best = cand_key
                 cell_idx += 1
 
-    return best[3] if best is not None else None
+    if best is None:
+        return None, None
+    return best[3], best[4]
