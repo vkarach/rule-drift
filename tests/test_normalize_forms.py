@@ -405,3 +405,21 @@ def test_defensive_branches_of_the_internal_helpers():
     assert n._simplify_boolean(("not", ("not", X))) == X
     assert n.count_terms(("not", ("and", X, Y))) == 2
     assert n.render_tree(("lit", "undefined", None)) == "undefined"
+
+
+NESTED = [
+    lambda v: ("subscript", v, ("literal", "int", "1")),
+    lambda v: ("optional_subscript", v, ("literal", "int", "1")),
+    lambda v: ("predicate", "instanceof", v, ("name", "Foo")),
+    lambda v: ("optional_call", ("name", "f"), v),
+]
+
+
+@pytest.mark.parametrize("wrap", NESTED, ids=["index", "optional index", "predicate", "optional call"])
+def test_objects_inside_nested_nodes_are_renamed_with_the_rest(wrap):
+    def rule(flagged, wrapped):
+        return n.normalize_tree(("and", ("attr", ("name", flagged), "ok"), wrap(("name", wrapped))))
+
+    assert rule("$0", "$0") != rule("$1", "$0")
+    assert rule("$1", "$0") == rule("$0", "$1")
+

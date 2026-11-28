@@ -851,29 +851,12 @@ def render_tree(node: tuple, *, human: bool = False) -> str:
 
 
 def _collect_vars(node: tuple, out: set[str]) -> None:
-    tag = node[0]
-    if tag == "var":
+    if node[0] == "var":
         out.add(str(node[1]))
-    elif tag == "attr":
-        _collect_vars(node[1], out)
-    elif tag == "call":
-        if isinstance(node[1], tuple):
-            _collect_vars(node[1], out)
-        for a in node[2:]:
-            _collect_vars(a, out)
-    elif tag == "not":
-        _collect_vars(node[1], out)
-    elif tag in ("and", "or"):
-        for c in node[1:]:
-            _collect_vars(c, out)
-    elif tag in ("keyword", "null_test", "destructured"):
-        _collect_vars(node[2], out)
-    elif tag == "cmp":
-        _collect_vars(node[2], out)
-        _collect_vars(node[3], out)
-    elif tag in _BINARY_TAGS:
-        _collect_vars(node[1], out)
-        _collect_vars(node[2], out)
+        return
+    for child in node[1:]:
+        if isinstance(child, tuple):
+            _collect_vars(child, out)
 
 
 def _var_contexts(node: tuple, target: str, path: str, acc: list[str]) -> None:
@@ -906,6 +889,11 @@ def _var_contexts(node: tuple, target: str, path: str, acc: list[str]) -> None:
         for _, op, left, right in (node, _mirror_cmp(node)):
             _var_contexts(left, target, f"{path}.cmpL({op},{_var_blind_key(right)})", acc)
             _var_contexts(right, target, f"{path}.cmpR({op},{_var_blind_key(left)})", acc)
+    elif tag not in ("lit", "opaque", "sym"):
+        label = ",".join(c for c in node[1:] if isinstance(c, str))
+        for idx, child in enumerate(node[1:]):
+            if isinstance(child, tuple):
+                _var_contexts(child, target, f"{path}.{tag}({label},{idx})", acc)
 
 
 def _reads_backwards(node: tuple) -> bool:
@@ -919,27 +907,11 @@ def _rename_and_sort(node: tuple, mapping: dict[str, str]) -> tuple:
     tag = node[0]
     if tag == "var":
         return ("var", mapping.get(node[1], node[1]))
-    if tag == "attr":
-        return ("attr", _rename_and_sort(node[1], mapping), node[2])
-    if tag == "call":
-        fn = node[1] if isinstance(node[1], str) else _rename_and_sort(node[1], mapping)
-        return ("call", fn, *(_rename_and_sort(a, mapping) for a in node[2:]))
-    if tag == "keyword":
-        return ("keyword", node[1], _rename_and_sort(node[2], mapping))
-    if tag in ("null_test", "destructured"):
-        return (tag, node[1], _rename_and_sort(node[2], mapping))
-    if tag in _BINARY_TAGS:
-        return (tag, _rename_and_sort(node[1], mapping), _rename_and_sort(node[2], mapping))
-    if tag == "not":
-        return ("not", _rename_and_sort(node[1], mapping))
-    if tag == "cmp":
-        renamed = ("cmp", node[1], _rename_and_sort(node[2], mapping), _rename_and_sort(node[3], mapping))
-        return _mirror_cmp(renamed) if _reads_backwards(renamed) else renamed
+    children = [_rename_and_sort(c, mapping) if isinstance(c, tuple) else c for c in node[1:]]
     if tag in ("and", "or"):
-        children = [_rename_and_sort(c, mapping) for c in node[1:]]
         children.sort(key=render_tree)
-        return (tag, *children)
-    return node
+    renamed = (tag, *children)
+    return _mirror_cmp(renamed) if tag == "cmp" and _reads_backwards(renamed) else renamed
 
 
 _RECEIVER_NAMES = frozenset({"self", "this"})
