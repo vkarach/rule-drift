@@ -75,10 +75,11 @@ def extract(file: str, tree: Tree, source: bytes) -> list[Fragment]:
         if isinstance(condition, str):
             condition = ("name", condition)
         first, last = expressions[0], expressions[-1]
+        start = context[0][0] if context else first
         fragments.append(
             Fragment(
                 language="python",
-                loc=Location(file, first.start_point.row + 1, last.end_point.row + 1),
+                loc=Location(file, start.start_point.row + 1, last.end_point.row + 1),
                 span=(last.start_byte, last.end_byte),
                 symbol=symbol,
                 form=form,
@@ -148,9 +149,11 @@ def _lambda_symbol(node: Node, source: bytes) -> str:
 def _local_names(scope: Node, source: bytes, cache: dict[Node, set[str]]) -> set[str]:
     if scope in cache:
         return cache[scope]
-    enclosing = scope.parent
-    while enclosing is not None and enclosing.type not in {"function_definition", "lambda"}:
-        enclosing = enclosing.parent
+    child, enclosing = scope, scope.parent
+    while enclosing is not None:
+        if enclosing.type in {"function_definition", "lambda"} and child == enclosing.child_by_field_name("body"):
+            break
+        child, enclosing = enclosing, enclosing.parent
     names = _local_names(enclosing, source, cache).copy() if enclosing is not None else set()
     external_names: set[str] = set()
     parameters = scope.child_by_field_name("parameters")

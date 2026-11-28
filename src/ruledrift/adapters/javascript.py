@@ -43,7 +43,7 @@ def extract(file: str, tree: Tree, source: bytes) -> list[Fragment]:
             context = if_context(node, scope)
             if context is None:
                 continue
-            switch = _switch_context(node, scope)
+            switch = _switch_context(node, scope, source)
             if switch is False:
                 continue
             group = guard_group(node, source, grouped_guards, _guard)
@@ -58,29 +58,37 @@ def extract(file: str, tree: Tree, source: bytes) -> list[Fragment]:
             expressions = [expression]
 
         first, last = expressions[0], expressions[-1]
-        bindings: dict[str, str] = {}
-        local_names, properties = _local_names(first, source, scope_names)
+        bindings: dict[tuple[str, Node], str] = {}
+
+        def lower(expression: Node) -> tuple | str:
+            local_names, properties = _local_names(expression, source, scope_names)
+            return _condition_tree(expression, source, local_names, bindings, properties)
+
         outer = []
         for predicate, positive in context:
-            term = _condition_tree(predicate, source, local_names, bindings, properties)
+            term = lower(predicate)
             outer.append(term if positive else ("not", term))
         if switch is not None:
             selector, value = switch
-            outer.append(("cmp", "==", *(_condition_tree(part, source, local_names, bindings, properties) for part in (selector, value))))
-        terms = [_condition_tree(expression, source, local_names, bindings, properties) for expression in expressions]
+            outer.append(("cmp", "==", lower(selector), lower(value)))
+        terms = [lower(expression) for expression in expressions]
         condition = terms[0] if len(terms) == 1 else ("or", *terms)
         if outer:
             condition = ("and", *outer, condition)
         if isinstance(condition, str):
             condition = ("name", condition)
+        start = min(
+            [first, *(predicate for predicate, _ in context), *(switch or ())],
+            key=lambda candidate: candidate.start_byte,
+        )
         fragments.append(Fragment(
             language="javascript",
-            loc=Location(file, first.start_point.row + 1, last.end_point.row + 1),
+            loc=Location(file, start.start_point.row + 1, last.end_point.row + 1),
             span=(last.start_byte, last.end_byte),
             symbol=_function_name(scope, source),
             form=form,
             tree=condition,
-            bindings=tuple((placeholder, name) for name, placeholder in bindings.items()),
+            bindings=tuple((placeholder, name) for (name, _), placeholder in bindings.items()),
             text=" || ".join(_text(expression, source) for expression in expressions),
         ))
     return fragments
@@ -125,25 +133,55 @@ def _guard(node: Node, source: bytes) -> tuple[Node, str | tuple] | None:
     return None
 
 
-def _switch_context(node: Node, scope: Node) -> tuple[Node, Node] | Literal[False] | None:
+def _switch_context(node: Node, scope: Node, source: bytes) -> tuple[Node, Node] | Literal[False] | None:
     parent = node.parent
     context = None
     while parent is not None and parent != scope:
         if parent.type in {"switch_case", "switch_default"}:
-            # Only the first case is reached without fall-through.
-            previous = parent.prev_named_sibling
-            while previous is not None and previous.is_extra:
-                previous = previous.prev_named_sibling
-            if context is not None or previous is not None or parent.type == "switch_default":
+            if context is not None or parent.type == "switch_default":
                 return False
             value = parent.child_by_field_name("value")
             statement = parent.parent.parent
             selector = statement.child_by_field_name("value")
-            if selector is None or value is None or _unwrap(value).type not in {"number", "string"}:
+            if selector is None or selector.has_error or value is None or not _has_distinct_switch_entry(parent, value, source):
                 return False
             context = selector, value
         parent = parent.parent
     return context
+
+
+def _has_distinct_switch_entry(case: Node, value: Node, source: bytes) -> bool:
+    def case_literal(value: Node | None) -> tuple | None:
+        if value is None:
+            return None
+        value = _unwrap(value)
+        if value.type == "number":
+            return _number_literal(_text(value, source))
+        if value.type == "string" and (literal := _static_string(value, source)) is not None:
+            return ("lit", "str", literal)
+        return None
+
+    current = case_literal(value)
+    if current is None:
+        return False
+    previous = case.prev_named_sibling
+    while previous is not None and previous.is_extra:
+        previous = previous.prev_named_sibling
+    if previous is not None:
+        if previous.has_error:
+            return False
+        last = next((child for child in reversed(previous.named_children) if not child.is_extra), None)
+        while last is not None and last.type == "statement_block":
+            last = next((child for child in reversed(last.named_children) if not child.is_extra), None)
+        if last is None or last.type not in {"break_statement", "return_statement", "throw_statement", "continue_statement"}:
+            return False
+    while previous is not None:
+        if previous.type == "switch_case":
+            earlier = case_literal(previous.child_by_field_name("value"))
+            if earlier is None or earlier == current:
+                return False
+        previous = previous.prev_named_sibling
+    return True
 
 
 def _is_condition(node: Node) -> bool:
@@ -188,17 +226,17 @@ def _function_name(scope: Node, source: bytes) -> str:
 
 def _local_names(
     expression: Node, source: bytes, cached_names: dict[Node, set[str]],
-) -> tuple[set[str], dict[str, str]]:
-    names: set[str] = set()
+) -> tuple[dict[str, Node], dict[str, str]]:
+    names: dict[str, Node] = {}
     properties = {}
     function_depth = 0
-    parent = expression.parent
+    child, parent = expression, expression.parent
     while parent is not None:
         if parent.type in _FUNCTIONS:
+            parameters = parent.child_by_field_name("parameters") or parent.child_by_field_name("parameter")
+            body = parent.child_by_field_name("body")
             if parent not in cached_names:
-                parameters = parent.child_by_field_name("parameters") or parent.child_by_field_name("parameter")
                 local = set(_bound_names(parameters, source))
-                body = parent.child_by_field_name("body")
                 if body is not None and body.type == "statement_block":
                     for node in walk(body, stop_at=_FUNCTIONS | {"class_static_block"}):
                         if node.type == "variable_declaration":
@@ -209,12 +247,16 @@ def _local_names(
                                 local.update(_bound_names(node.child_by_field_name("left"), source))
                 cached_names[parent] = local
             prefix = f"outer[{function_depth}]." if function_depth else ""
+            sources = _parameter_properties(parent, source)
+            rebound = _rebound_parameters(body, expression, sources, source)
             properties.update({
                 name: prefix + path
-                for name, path in _parameter_properties(parent, source).items()
-                if name not in names
+                for name, path in sources.items()
+                if name not in names and name not in rebound
             })
-            names.update(cached_names[parent])
+            visible = cached_names[parent] if child == body else _bound_names(parameters, source)
+            for name in visible:
+                names.setdefault(name, rebound.get(name, parent))
             function_depth += 1
         elif parent.type == "statement_block":
             if parent not in cached_names:
@@ -224,13 +266,38 @@ def _local_names(
                     if child.type == "lexical_declaration"
                     for name in _declaration_names(child, source)
                 }
-            names.update(cached_names[parent])
+            for name in cached_names[parent]:
+                names.setdefault(name, parent)
         elif parent.type == "for_in_statement":
             kind = parent.child_by_field_name("kind")
-            if kind is not None and kind.type in {"let", "const", "var"}:
-                names.update(_bound_names(parent.child_by_field_name("left"), source))
-        parent = parent.parent
+            if kind is not None and kind.type in {"let", "const"}:
+                for name in _bound_names(parent.child_by_field_name("left"), source):
+                    names.setdefault(name, parent)
+        child, parent = parent, parent.parent
     return names, properties
+
+
+def _rebound_parameters(
+    body: Node | None, expression: Node, properties: dict[str, str], source: bytes,
+) -> dict[str, Node]:
+    if not properties or body is None or body.type != "statement_block":
+        return {}
+    rebound = {}
+    for statement in body.named_children:
+        if statement.end_byte > expression.start_byte:
+            break
+        if statement.type != "expression_statement":
+            continue
+        assignment = _first_child(statement)
+        if assignment is None or assignment.type != "assignment_expression":
+            continue
+        left, right = assignment.child_by_field_name("left"), assignment.child_by_field_name("right")
+        if left is None or left.type != "identifier" or right is None:
+            continue
+        name = _text(left, source)
+        if name in properties and not any(node.type == "identifier" and _text(node, source) == name for node in walk(right)):
+            rebound[name] = assignment
+    return rebound
 
 
 def _declaration_names(declaration: Node, source: bytes) -> Iterator[str]:
@@ -259,10 +326,14 @@ def _parameter_properties(scope: Node, source: bytes) -> dict[str, str]:
     if parameters is None:
         return properties
     for index, parameter in enumerate(child for child in parameters.named_children if not child.is_extra):
+        path = f"parameter[{index}]"
         if parameter.type == "assignment_pattern":
+            default = parameter.child_by_field_name("right")
+            if default is not None:
+                path += f"={syntax_tokens(default, source)!r}"
             parameter = parameter.child_by_field_name("left")
         if parameter is not None:
-            properties.update(_object_properties(parameter, f"parameter[{index}]", source))
+            properties.update(_object_properties(parameter, path, source))
     return properties
 
 
@@ -273,6 +344,11 @@ def _object_properties(node: Node, path: str, source: bytes) -> Iterator[tuple[s
         if binding.type == "shorthand_property_identifier_pattern":
             key = _text(binding, source)
             yield key, f"{path}.{key}"
+        elif binding.type == "object_assignment_pattern":
+            left, right = binding.child_by_field_name("left"), binding.child_by_field_name("right")
+            if left is not None and right is not None:
+                key = _text(left, source)
+                yield key, f"{path}.{key}={syntax_tokens(right, source)!r}"
         elif binding.type == "pair_pattern":
             key = binding.child_by_field_name("key")
             value = binding.child_by_field_name("value")
@@ -282,6 +358,13 @@ def _object_properties(node: Node, path: str, source: bytes) -> Iterator[tuple[s
             name = name if name is not None else _text(key, source)
             segment = f".{name}" if name.isidentifier() else f"[{name!r}]"
             next_path = path + segment
+            if value.type == "assignment_pattern":
+                default = value.child_by_field_name("right")
+                if default is not None:
+                    next_path += f"={syntax_tokens(default, source)!r}"
+                value = value.child_by_field_name("left")
+                if value is None:
+                    continue
             if value.type == "identifier":
                 yield _text(value, source), next_path
             else:
@@ -289,7 +372,8 @@ def _object_properties(node: Node, path: str, source: bytes) -> Iterator[tuple[s
 
 
 def _condition_tree(
-    node: Node, source: bytes, local_names: set[str], bindings: dict[str, str], properties: dict[str, str],
+    node: Node, source: bytes, local_names: dict[str, Node], bindings: dict[tuple[str, Node], str],
+    properties: dict[str, str],
 ) -> tuple | str:
     def term(child: Node) -> tuple | str:
         return _condition_tree(child, source, local_names, bindings, properties)
@@ -306,7 +390,7 @@ def _condition_tree(
     if node.type == "identifier":
         name = _text(node, source)
         if name in local_names:
-            placeholder = bindings.setdefault(name, f"${len(bindings)}")
+            placeholder = bindings.setdefault((name, local_names[name]), f"${len(bindings)}")
             return ("destructured", properties[name], placeholder) if name in properties else placeholder
         return ("global", name)
     if node.type == "binary_expression":

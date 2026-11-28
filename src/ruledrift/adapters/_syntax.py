@@ -86,13 +86,23 @@ def if_context(node: Node, scope: Node) -> list[tuple[Node, bool]] | None:
     conditions = []
     child, parent = node, node.parent
     while parent is not None and parent != scope:
-        if parent.type == "if_statement":
+        if parent.type in {"if_statement", "elif_clause"}:
             condition = parent.child_by_field_name("condition")
-            if condition is None:
+            if condition is None or condition.has_error:
                 return None
             if child == parent.child_by_field_name("consequence"):
                 conditions.append((condition, True))
-            elif child.type == "else_clause":
+            elif child.type in {"elif_clause", "else_clause"}:
+                prior = []
+                for alternative in parent.children_by_field_name("alternative"):
+                    if alternative == child:
+                        break
+                    if alternative.type == "elif_clause":
+                        test = alternative.child_by_field_name("condition")
+                        if test is None or test.has_error:
+                            return None
+                        prior.append((test, False))
+                conditions.extend(reversed(prior))
                 conditions.append((condition, False))
             else:
                 return None

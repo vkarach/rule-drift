@@ -4,6 +4,7 @@ from ruledrift import adapters
 from ruledrift.detect import detect
 from ruledrift.normalize import count_terms, normalize
 from ruledrift.parsing import parse
+from ruledrift.pipeline import _against_base
 
 
 def extract(language, source):
@@ -60,7 +61,7 @@ def test_javascript_null_tests_keep_strict_and_loose_semantics():
         const c = o => o.enabled && !(o.value !== null);
     """)
 
-    assert not detect(different)
+    assert not any(finding.rule == "RD001" for finding in detect(different))
     [finding] = detect(equivalent)
     assert finding.rule == "RD001"
 
@@ -100,6 +101,120 @@ def test_local_shadowing_does_not_inherit_the_parameter_property():
 
     assert unshadowed.tree[1] == ("destructured", "parameter[0].ready", "$0")
     assert shadowed.tree[1] == "$0"
+
+
+def test_destructuring_defaults_keep_property_and_value():
+    first, different_key, different_default, alias = extract("javascript", """
+        const first = ({ready=false}, o) => ready && o.allowed;
+        const differentKey = ({paid=false}, o) => paid && o.allowed;
+        const differentDefault = ({ready=true}, o) => ready && o.allowed;
+        const alias = ({ready: active = false}, o) => active && o.allowed;
+    """)
+
+    assert not any(finding.rule == "RD001" for finding in detect([first, different_key, different_default]))
+    assert detect([first, alias])[0].rule == "RD001"
+
+
+def test_reassigned_parameter_no_longer_refers_to_the_original_property():
+    fragments = extract("javascript", """
+        function a({ready}, o) { ready = o.approved; return ready && o.allowed; }
+        function b({paid}, o) { paid = o.approved; return paid && o.allowed; }
+    """)
+
+    assert [fragment.tree[1] for fragment in fragments] == ["$0", "$0"]
+    assert [finding.rule for finding in detect(fragments)] == ["RD001"]
+
+
+def test_enclosing_guard_resolves_each_shadowed_js_name_at_its_source():
+    guarded, direct = extract("javascript", """
+        function guarded(o) {
+            if (o.enabled) {
+                const o = other();
+                if (o.hold) return false;
+            }
+            return true;
+        }
+        const direct = o => !(o.enabled && o.hold);
+    """)
+
+    assert guarded.tree == ("and", ("attr", "$0", "enabled"), ("attr", "$1", "hold"))
+    assert not any(finding.rule == "RD001" for finding in detect([guarded, direct]))
+
+
+@pytest.mark.parametrize(("language", "source"), [
+    ("javascript", """function a(check = () => order.ready && !order.hold) { var order; }
+    function b(check = () => item.ready && !item.hold) { var item; }"""),
+    ("python", """def a(order, check=lambda: order.ready and not order.hold): pass
+def b(item, check=lambda: item.ready and not item.hold): pass
+"""),
+])
+def test_default_parameter_closure_cannot_see_the_function_body(language, source):
+    fragments = extract(language, source)
+
+    assert len(fragments) == 2
+    assert all(not fragment.bindings for fragment in fragments)
+    assert not detect(fragments)
+
+
+def test_python_else_and_elif_guards_keep_earlier_branch_conditions():
+    elif_guard, else_guard = extract("python", """def check(o):
+    if o.first:
+        pass
+    elif o.second:
+        if o.blocked:
+            return False
+    else:
+        if o.hold:
+            return False
+""")
+
+    first = ("attr", "$0", "first")
+    second = ("attr", "$0", "second")
+    assert elif_guard.tree == ("and", ("not", first), second, ("attr", "$0", "blocked"))
+    assert else_guard.tree == ("and", ("not", first), ("not", second), ("attr", "$0", "hold"))
+
+
+def test_base_detects_a_duplicate_created_by_editing_only_outer_guard():
+    source = """function guarded(o) {
+    if (o.active) {
+        if (!o.ready || o.hold) return false;
+    }
+    return true;
+}
+const direct = o => !o.enabled || (o.ready && !o.hold);
+"""
+    before = extract("javascript", source)
+    after = extract("javascript", source.replace("o.active", "o.enabled"))
+
+    assert not detect(before)
+    [finding] = _against_base(detect(after), {"rules": [(2, 2)]}, before)
+    assert finding.introduced_by_patch
+    assert after[0].text == "!o.ready || o.hold"
+
+
+def test_prover_correlates_null_and_nullish_tests_on_the_same_value():
+    equivalent = extract("javascript", """
+        const a = o => o.value === null && o.ready;
+        const b = o => o.value === null && o.value == null && o.ready;
+    """)
+    contradictions = extract("javascript", """
+        const a = o => o.value === null && o.value != null && o.ready;
+        const b = o => o.value === null && o.value != null && o.ready;
+    """)
+
+    assert [finding.rule for finding in detect(equivalent)] == ["RD001"]
+    assert not detect(contradictions)
+
+
+def test_nullish_vs_string_check_still_reports_comparison_drift():
+    fragments = extract("javascript", """
+        const a = o => o.value != null && o.ready;
+        const b = o => o.value !== "blocked" && o.ready;
+    """)
+
+    [finding] = detect(fragments)
+    assert (finding.rule, finding.risk) == ("RD002", "HIGH")
+    assert "comparison differs" in finding.difference[0]
 
 
 @pytest.mark.parametrize(("language", "source"), [
@@ -145,10 +260,35 @@ def test_switch_guard_keeps_case_selector_and_last_span():
         const direct = o => o.mode !== 1 || (o.ready && !o.hold);
     """)
 
-    guarded, direct = fragments
+    guarded, later, direct = fragments
     assert guarded.tree[0:2] == ("and", ("cmp", "==", ("attr", "$0", "mode"), ("lit", "int", 1)))
+    assert later.tree == ("and", ("cmp", "==", ("attr", "$0", "mode"), ("lit", "int", 2)), ("attr", "$0", "blocked"))
     [finding] = detect([guarded, direct])
     assert finding.rule == "RD001"
+
+
+def test_switch_does_not_claim_a_unique_path_after_fallthrough():
+    [first] = extract("javascript", """
+        function check(o) {
+            switch (o.mode) {
+                case 1: if (o.hold) return false;
+                case 2: { if (o.blocked) return false; }
+            }
+        }
+    """)
+
+    assert first.text == "o.hold"
+
+
+def test_invalid_outer_predicate_does_not_break_extraction_of_other_rules():
+    fragments = extract("javascript", """
+        function broken(o) {
+            if (o.active && ) { if (o.hold) return false; }
+        }
+        const valid = o => o.ready && !o.hold;
+    """)
+
+    assert [fragment.symbol for fragment in fragments] == ["valid"]
 
 
 def test_throw_formatting_does_not_split_guards():

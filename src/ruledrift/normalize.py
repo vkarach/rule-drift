@@ -790,6 +790,8 @@ def render_tree(node: tuple, *, human: bool = False) -> str:
         vtype, val = node[1], node[2]
         if vtype == "null":
             return "null"
+        if vtype == "undefined":
+            return "undefined"
         if vtype == "bool":
             return "true" if val else "false"
         if vtype == "str":
