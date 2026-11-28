@@ -307,11 +307,10 @@ def _check_aligned_pair_drift(
         e1 = next(iter(only1))
         e2 = next(iter(only2))
         if e1[0] == "cmp" and e2[0] == "cmp" and e1[2] == e2[2]:
-            # Mutually exclusive string-equality cases (`type == "git"` vs `type == "tag"`)
-            # and disjoint non-adjacent numeric equality cases (`ch != 0x3a` vs `ch != 0x22`)
-            # are separate dispatch/parser cases, not one rule that drifted.
+            # Disjoint values mean separate dispatch cases, unless enough shared terms prove a copy
             disjoint_str_eq = (
-                e1[1] == "=="
+                len(shared) < min_shared_terms
+                and e1[1] == "=="
                 and e2[1] == "=="
                 and e1[3][0:2] == ("lit", "str")
                 and e2[3][0:2] == ("lit", "str")
@@ -351,6 +350,19 @@ def _check_aligned_pair_drift(
                 difference = semantic_compare(first, second, names=names, num_formats=num_formats)
                 if difference is not None and not difference.equivalent:
                     return ("comparison", (first, second), difference.compact_witness)
+
+    # Two shared terms prove a copy, with fewer an opposite term is an ordinary other branch
+    if len(shared) >= min_shared_terms and len(only1) == 1 and len(only2) == 1:
+        first, second = sorted((next(iter(only1)), next(iter(only2))), key=render_tree)
+        if ("not", first) == second or ("not", second) == first:
+            difference = semantic_compare(first, second, names=names, num_formats=num_formats)
+            return ("comparison", (first, second), None if difference is None else difference.compact_witness)
+
+    # Same argument for a swapped connective: `a or b` is routinely the separate opposite of `a and b`
+    if {a1[0], a2[0]} == {"and", "or"} and len(t := frozenset(a1[1:])) > min_shared_terms and t == frozenset(a2[1:]):
+        difference = semantic_compare(a1, a2, names=names, num_formats=num_formats)
+        if difference is not None and not difference.equivalent:
+            return ("semantic", "same terms, but 'and' in one copy and 'or' in the other", difference.compact_witness)
 
     # Semantic Prover Drift on aligned trees
     fp1 = semantic_fingerprint(a1)
@@ -439,6 +451,17 @@ def _stable_finding_id(group_keys: Iterable[str]) -> str:
     return hashlib.sha256(payload).hexdigest()[:12]
 
 
+def _built_on_each_other(left: _EquivClass, right: _EquivClass) -> bool:
+    def covers(outer: Fragment, inner: Fragment) -> bool:
+        return outer.loc.start_line <= inner.loc.start_line and inner.loc.end_line <= outer.loc.end_line
+
+    return any(
+        a.symbol and (a.loc.file, a.symbol) == (b.loc.file, b.symbol) and (covers(a, b) or covers(b, a))
+        for a in (m.fragment for m in left.members)
+        for b in (m.fragment for m in right.members)
+    )
+
+
 def detect(
     fragments: Sequence[Fragment],
     min_terms: int = 2,
@@ -523,6 +546,8 @@ def detect(
             # Different branches of one function are not copies of one rule: they share the
             # enclosing if, and the author sees them side by side.
             if not shared_history and len(homes[i] | homes[j]) == 1 and next(iter(homes[i]))[1]:
+                continue
+            if not shared_history and _built_on_each_other(left, right):
                 continue
             # Distinct observed actions alone give no evidence of a shared operation.
             drift = _pair_drift(left, right)
