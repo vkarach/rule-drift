@@ -188,10 +188,10 @@ agent writes code -> ruledrift check . --base HEAD --format agent
 
 | Dev | Owns | Name |
 |---|---|---|
-| A | `model.py`, `normalize.py`, `detect.py`, `hints.py` | |
-| B | `parsing.py`, adapters, demo projects for the experiment | |
-| C | `cli.py`, `config.py`, `source.py`, `cache.py`, `risk.py`, Docker | |
-| D | reports, compare view, agent output, `examples/`, README, slides | |
+| A | `model.py`, `normalize.py`, `detect.py`, `hints.py` | Oleksii Pometun ([GrammyModer-sk](https://github.com/GrammyModer-sk)) |
+| B | `parsing.py`, adapters, demo projects for the experiment | [CkorTTuk](https://github.com/CkorTTuk) |
+| C | `cli.py`, `config.py`, `source.py`, `cache.py`, `risk.py`, Docker | [vkarach](https://github.com/vkarach) |
+| D | reports, compare view, agent output, `examples/`, README, slides | [vsevolod-kutinov](https://github.com/vsevolod-kutinov) |
 
 Each owner writes tests for their modules.
 The HTML report uses the Oleander palette (https://palette.vkarach.com/).
