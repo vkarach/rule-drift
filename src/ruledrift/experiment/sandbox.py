@@ -29,21 +29,24 @@ def temporary_copy(root: Path) -> Iterator[Path]:
 
 
 def run(command: str, cwd: Path, timeout: float) -> RunResult:
-    """Exit code 0 is PASS and 1 is FAIL, as in pytest and node --test; anything else is an error."""
+    # exit code 0 is PASS and 1 is FAIL, as in pytest and node --test; anything else is an error
     argv = shlex.split(command)
     env = _environment()
     program = shutil.which(argv[0], path=env["PATH"])
     if program is None:
         return RunResult("error", f"program not found: {argv[0]}")
-    process = subprocess.Popen(
-        [program, *argv[1:]],
-        cwd=cwd,
-        env=env,
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        start_new_session=True,
-    )
+    try:
+        process = subprocess.Popen(
+            [program, *argv[1:]],
+            cwd=cwd,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+    except OSError:  # the system message differs between platforms and locales
+        return RunResult("error", f"program could not start: {argv[0]}")
     try:
         code = process.wait(timeout)
     except subprocess.TimeoutExpired:

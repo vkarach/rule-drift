@@ -29,6 +29,16 @@ def test_unknown_program_is_an_error(tmp_path):
     assert (result.status, result.reason) == ("error", "program not found: ruledrift-no-such-program")
 
 
+def test_program_that_cannot_start_is_an_error(tmp_path):
+    broken = tmp_path / ("broken.exe" if sys.platform == "win32" else "broken")
+    broken.write_bytes(b"not a program")
+    broken.chmod(0o755)
+
+    result = run(f'"{broken.as_posix()}"', tmp_path, 30)
+
+    assert (result.status, result.reason) == ("error", f"program could not start: {broken.as_posix()}")
+
+
 def test_timeout_is_an_error_and_stops_child_processes(tmp_path):
     late = tmp_path / "late.txt"
     (tmp_path / "child.py").write_text(
