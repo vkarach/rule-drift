@@ -87,7 +87,7 @@ def test_five_local_objects_are_compared_without_permutations():
     tree = ("and", *(("attr", ("var", f"${i}"), "ok") for i in range(5)))
     other = ("and", *tree[1:3])
 
-    assert detect_mod._iter_var_alignments(tree, other) == [(tree, other)]
+    assert detect_mod._iter_var_alignments(tree, other) == [(tree, other, {}, {})]
 
 
 def test_union_keeps_the_smallest_index_as_root():
@@ -170,12 +170,50 @@ def test_large_limit_witness_names_the_exact_number():
     assert witness.startswith("x = 9007199254740992: satisfies ")
 
 
-@pytest.mark.xfail(strict=True, reason="internal placeholder leaks into the report")
+def named(file, local_names, *terms):
+    bindings = tuple((f"${index}", name) for index, name in enumerate(local_names))
+    return replace(fragment(file, *terms), bindings=bindings)
+
+
+def report_text(finding):
+    return "\n".join((*finding.difference, finding.hint))
+
+
 def test_difference_names_the_local_object_not_a_placeholder():
     ready = ("attr", "$0", "ready")
-    (finding,) = detect([fragment("a.py", ready, X, ("call", "ok", "$0")), fragment("b.py", ready, X)])
+    full = named("a.py", ["order"], ready, X, ("call", "ok", "$0"))
+    (finding,) = detect([full, named("b.py", ["o"], ready, X)])
 
-    assert "$0" not in finding.difference[0]
+    assert finding.difference[0].startswith("missing term: ok(order) (absent in b.py:1; present in 1 of 2")
+    assert "$" not in report_text(finding)
+
+
+@pytest.mark.parametrize(
+    "first, second",
+    [
+        (("cmp", "<", "$0", "$1"), ("cmp", "<=", "$0", "$1")),
+        (("cmp", "<", "$0", 5), ("cmp", "<", "$0", 9)),
+        (("cmp", "==", "$0", ("lit", "str", "a")), ("null_test", "nullish", "$0")),
+        (("or", ("cmp", "<", "$0", "$1"), ("call", "ok", "$1")), ("cmp", "<", "$0", "$1")),
+    ],
+)
+def test_every_kind_of_difference_uses_local_names(first, second):
+    shared = (("attr", "$2", "ready"), ("attr", "$2", "open"))
+    local_names = ["used", "limit", "order"]
+    (finding,) = detect(
+        [named("a.py", local_names, *shared, first), named("b.py", local_names, *shared, second)]
+    )
+
+    assert "used" in report_text(finding)
+    assert "$" not in report_text(finding)
+
+
+def test_receiver_keeps_its_own_name():
+    ready = ("attr", "$0", "ready")
+    full = named("a.py", ["self", "user"], ready, ("attr", "$1", "ok"), ("call", "allowed", "$0", "$1"))
+    (finding,) = detect([full, named("b.py", ["self", "user"], ready, ("attr", "$1", "ok"))])
+
+    assert finding.difference[0].startswith("missing term: allowed(self, user) (absent in b.py:1")
 
 
 def test_renaming_flips_a_comparison_to_keep_operand_order():

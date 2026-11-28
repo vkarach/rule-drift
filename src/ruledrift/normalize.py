@@ -21,7 +21,7 @@ from __future__ import annotations
 
 from ast import literal_eval
 from itertools import permutations
-from typing import Any
+from typing import Any, Mapping
 
 from .model import Fragment
 
@@ -782,17 +782,17 @@ def _drop_existence_checks(node: tuple) -> tuple:
     return node
 
 
-def render_tree(node: tuple, *, human: bool = False) -> str:
+def render_tree(node: tuple, *, human: bool = False, names: Mapping[str, str] | None = None) -> str:
     """Render a normalized tuple tree into a deterministic string."""
     tag = node[0]
     if tag == "var":
-        return str(node[1])
+        return str(names.get(node[1], node[1]) if names else node[1])
     if tag == "sym":
         return str(node[1])
     if tag == "keyword":
-        return f"{node[1]}={render_tree(node[2], human=human)}"
+        return f"{node[1]}={render_tree(node[2], human=human, names=names)}"
     if tag == "null_test":
-        operand = render_tree(node[2], human=human)
+        operand = render_tree(node[2], human=human, names=names)
         operator = {"identity": "is", "nullish": "==", "strict": "==="}[node[1]]
         return f"({operand} {operator} {'None' if node[1] == 'identity' else 'null'})"
     if tag == "opaque":
@@ -800,14 +800,14 @@ def render_tree(node: tuple, *, human: bool = False) -> str:
     if tag == "destructured":
         if human:
             prop = str(node[1]).split("=", 1)[0].rsplit(".", 1)[-1]
-            return prop or render_tree(node[2], human=True)
-        return f"destructured({node[1]}, {render_tree(node[2], human=human)})"
+            return prop or render_tree(node[2], human=True, names=names)
+        return f"destructured({node[1]}, {render_tree(node[2], human=human, names=names)})"
     if tag == "predicate" and len(node) == 4 and human:
-        return f"{render_tree(node[2], human=True)} {node[1]} {render_tree(node[3], human=True)}"
+        return f"{render_tree(node[2], human=True, names=names)} {node[1]} {render_tree(node[3], human=True, names=names)}"
     if tag in ("subscript", "optional_subscript") and len(node) == 3 and human:
-        return f"{render_tree(node[1], human=True)}[{render_tree(node[2], human=True)}]"
+        return f"{render_tree(node[1], human=True, names=names)}[{render_tree(node[2], human=True, names=names)}]"
     if tag == "attr":
-        base = render_tree(node[1], human=human)
+        base = render_tree(node[1], human=human, names=names)
         if human and _is_var(node[1]) and str(node[1][1]).startswith("$"):
             return str(node[2])
         return f"{base}.{node[2]}"
@@ -823,7 +823,7 @@ def render_tree(node: tuple, *, human: bool = False) -> str:
             return repr(val)
         return str(val)
     if tag == "not":
-        inner = render_tree(node[1], human=human)
+        inner = render_tree(node[1], human=human, names=names)
         if node[1][0] in ("and", "or", "in"):
             return f"!({inner})"
         return f"!{inner}"
@@ -831,23 +831,23 @@ def render_tree(node: tuple, *, human: bool = False) -> str:
         sep = " && " if tag == "and" else " || "
         parts: list[str] = []
         for child in node[1:]:
-            s = render_tree(child, human=human)
+            s = render_tree(child, human=human, names=names)
             if child[0] in ("and", "or") and child[0] != tag:
                 s = f"({s})"
             parts.append(s)
         return sep.join(parts)
     if tag == "cmp":
-        return f"{render_tree(node[2], human=human)} {node[1]} {render_tree(node[3], human=human)}"
+        return f"{render_tree(node[2], human=human, names=names)} {node[1]} {render_tree(node[3], human=human, names=names)}"
     if tag == "in":
-        return f"{render_tree(node[1], human=human)} in {render_tree(node[2], human=human)}"
+        return f"{render_tree(node[1], human=human, names=names)} in {render_tree(node[2], human=human, names=names)}"
     if tag in ("add", "sub"):
         sym = "+" if tag == "add" else "-"
-        return f"({render_tree(node[1], human=human)} {sym} {render_tree(node[2], human=human)})"
+        return f"({render_tree(node[1], human=human, names=names)} {sym} {render_tree(node[2], human=human, names=names)})"
     if tag in ("call", "optional_call"):
-        fn = node[1] if isinstance(node[1], str) else render_tree(node[1], human=human)
-        args = ", ".join(render_tree(a, human=human) for a in node[2:])
+        fn = node[1] if isinstance(node[1], str) else render_tree(node[1], human=human, names=names)
+        args = ", ".join(render_tree(a, human=human, names=names) for a in node[2:])
         return f"{fn}({args})" if (human or tag == "call") else f"optional_call({fn}, {args})"
-    return f"{tag}({', '.join(str(c) if not isinstance(c, tuple) else render_tree(c, human=human) for c in node[1:])})"
+    return f"{tag}({', '.join(str(c) if not isinstance(c, tuple) else render_tree(c, human=human, names=names) for c in node[1:])})"
 
 
 def _collect_vars(node: tuple, out: set[str]) -> None:
@@ -917,11 +917,11 @@ def _rename_and_sort(node: tuple, mapping: dict[str, str]) -> tuple:
 _RECEIVER_NAMES = frozenset({"self", "this"})
 
 
-def _canonicalize_vars_and_sort(
+def _canonical_mapping(
     node: tuple,
     receiver_vars: frozenset[str] = frozenset(),
-) -> tuple:
-    """Order-independent canonical alpha-renaming ($0, $1, ...) and operand sorting.
+) -> dict[str, str]:
+    """Order-independent canonical alpha-renaming ($0, $1, ...).
 
     When 2+ distinct local variables appear and one is a method receiver (`self`/`this`),
     pin it to `$self` so opposite binary comparators (`self.x && !other.x` vs
@@ -931,11 +931,11 @@ def _canonicalize_vars_and_sort(
     found: set[str] = set()
     _collect_vars(node, found)
     if not found:
-        return _rename_and_sort(node, {})
+        return {}
 
     if len(found) == 1:
         only = next(iter(found))
-        return _rename_and_sort(node, {only: "$0"})
+        return {only: "$0"}
 
     pinned: dict[str, str] = {}
     free_vars: list[str] = []
@@ -946,11 +946,10 @@ def _canonicalize_vars_and_sort(
             free_vars.append(var_name)
 
     if not free_vars:
-        return _rename_and_sort(node, pinned)
+        return pinned
 
     if len(free_vars) == 1:
-        mapping = {**pinned, free_vars[0]: "$0"}
-        return _rename_and_sort(node, mapping)
+        return {**pinned, free_vars[0]: "$0"}
 
     sig_groups: dict[tuple[str, ...], list[str]] = {}
     for var_name in free_vars:
@@ -962,21 +961,19 @@ def _canonicalize_vars_and_sort(
     ordered_groups = [sig_groups[sig] for sig in sorted(sig_groups)]
 
     if all(len(g) == 1 for g in ordered_groups):
-        mapping = {**pinned, **{g[0]: f"${idx}" for idx, g in enumerate(ordered_groups)}}
-        return _rename_and_sort(node, mapping)
+        return {**pinned, **{g[0]: f"${idx}" for idx, g in enumerate(ordered_groups)}}
 
     if len(free_vars) <= 4:
-        best_tree: tuple | None = None
+        best_map: dict[str, str] = {}
         best_str: str | None = None
 
         def _search(group_idx: int, slot: int, current_map: dict[str, str]) -> None:
-            nonlocal best_tree, best_str
+            nonlocal best_map, best_str
             if group_idx == len(ordered_groups):
-                cand = _rename_and_sort(node, current_map)
-                cand_str = render_tree(cand)
+                cand_str = render_tree(_rename_and_sort(node, current_map))
                 if best_str is None or cand_str < best_str:
                     best_str = cand_str
-                    best_tree = cand
+                    best_map = current_map
                 return
             grp = ordered_groups[group_idx]
             for perm in permutations(grp):
@@ -986,8 +983,7 @@ def _canonicalize_vars_and_sort(
                 _search(group_idx + 1, slot + len(grp), next_map)
 
         _search(0, 0, dict(pinned))
-        assert best_tree is not None
-        return best_tree
+        return best_map
 
     mapping = dict(pinned)
     slot = 0
@@ -995,7 +991,7 @@ def _canonicalize_vars_and_sort(
         for var_name in sorted(grp):
             mapping[var_name] = f"${slot}"
             slot += 1
-    return _rename_and_sort(node, mapping)
+    return mapping
 
 
 def count_terms(node: tuple) -> int:
@@ -1017,8 +1013,14 @@ def normalize_tree(
     bindings: tuple[tuple[str, str], ...] = (),
 ) -> tuple:
     """Normalize a raw condition tuple tree into canonical algebraic NNF form."""
+    return _normalize_naming(tree, form, bindings)[0]
+
+
+def _normalize_naming(
+    tree: tuple, form: str, bindings: tuple[tuple[str, str], ...]
+) -> tuple[tuple, dict[str, str]]:
     if not tree:
-        return ()
+        return (), {}
     node = _canonicalize_raw(tree)
     if form == "reject":
         node = ("not", node)
@@ -1031,10 +1033,16 @@ def normalize_tree(
     receiver_vars = frozenset(
         placeholder for placeholder, local_name in bindings if local_name in _RECEIVER_NAMES
     ) | _RECEIVER_NAMES
-    node = _canonicalize_vars_and_sort(node, receiver_vars=receiver_vars)
-    return node
+    mapping = _canonical_mapping(node, receiver_vars=receiver_vars)
+    local_names = dict(bindings)
+    names = {canonical: local_names.get(original, original) for original, canonical in mapping.items()}
+    return _rename_and_sort(node, mapping), names
 
 
 def normalize(fragment: Fragment) -> tuple:
     """Canonical form: placeholders for local names, sorted operands. Stage 1 (A1)."""
-    return normalize_tree(fragment.tree, form=fragment.form, bindings=fragment.bindings)
+    return normalize_with_names(fragment)[0]
+
+
+def normalize_with_names(fragment: Fragment) -> tuple[tuple, dict[str, str]]:
+    return _normalize_naming(fragment.tree, fragment.form, fragment.bindings)
