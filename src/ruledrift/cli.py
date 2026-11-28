@@ -3,7 +3,7 @@ import sys
 from pathlib import Path
 
 from . import config as config_mod
-from . import pipeline, risk
+from . import pipeline, repro, risk
 from .report.json_report import to_json
 from .report.text_report import to_text
 
@@ -15,20 +15,34 @@ def main(argv: list[str] | None = None) -> int:
     check.add_argument("path", type=Path)
     check.add_argument("--config", type=Path)
     check.add_argument("--out", type=Path, default=Path("ruledrift-out"))
+    check.add_argument("--base", metavar="REV", help="judge only findings touched since this git revision")
+    check.add_argument("--verify-repro", action="store_true", help="run twice and compare report.json")
     args = parser.parse_args(argv)
 
     try:
         if not args.path.exists():
             raise FileNotFoundError(args.path)
         cfg = config_mod.load(args.path, args.config)
-        report = pipeline.run(args.path, cfg)
+        report = pipeline.run(args.path, cfg, args.base)
+        report_file = args.out / "report.json"
         args.out.mkdir(parents=True, exist_ok=True)
-        (args.out / "report.json").write_text(to_json(report), encoding="utf-8", newline="\n")
-        sys.stdout.write(to_text(report))
+        report_file.write_text(to_json(report), encoding="utf-8", newline="\n")
+        text = to_text(report)
+        if args.verify_repro:
+            digest = repro.verify(report_file.read_bytes(), _rerun_args(args))
+            text += f"reproducible: report.json sha256 {digest}\n"
+        sys.stdout.write(text)
         return risk.exit_code(report.risk, cfg.fail_on)
     except Exception as exc:  # exit code 2 = tool error
         print(f"ruledrift: error: {exc}", file=sys.stderr)
         return 2
+
+
+def _rerun_args(args: argparse.Namespace) -> list[str]:
+    # every option that changes report.json has to be repeated here
+    extra = ["--config", str(args.config)] if args.config else []
+    extra += [f"--base={args.base}"] if args.base else []
+    return [str(args.path), *extra]
 
 
 if __name__ == "__main__":
