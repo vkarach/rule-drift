@@ -1,13 +1,15 @@
 import hashlib
+from collections import Counter
 from dataclasses import replace
 from pathlib import Path
 
-from . import __version__, adapters, changes, detect, risk
+from . import __version__, adapters, changes, detect, hints, risk
 from .cache import Cache
 from .config import Config
-from .model import Fragment, Report
+from .model import Finding, Fragment, Report
+from .normalize import normalize, render_tree
 from .parsing import EXTENSIONS, parse
-from .source import discover, project_dir
+from .source import discover, project_dir, select
 
 
 def run(root: Path, config: Config, base: str | None = None, cache: Cache | None = None) -> Report:
@@ -27,10 +29,10 @@ def run(root: Path, config: Config, base: str | None = None, cache: Cache | None
         fragments += found
         if error:
             skipped.append(rel)
-    findings = detect.detect(fragments, config.min_terms)
+    findings = detect.detect(fragments, config.min_terms, ignored_ids=frozenset(config.ignore))
     if commit:
         changed = changes.changed_lines(folder, commit)
-        findings = [replace(f, introduced_by_patch=changes.touches(changed, f.locations)) for f in findings]
+        findings = _against_base(findings, changed, _base_fragments(root, config, commit))
     return Report(
         tool_version=__version__,
         config_hash=config.digest(),
@@ -45,3 +47,34 @@ def run(root: Path, config: Config, base: str | None = None, cache: Cache | None
 def _extract(language: str, file: str, source: bytes) -> tuple[list[Fragment], bool]:
     tree = parse(language, source)
     return adapters.extract(language, file, tree, source), tree.root_node.has_error
+
+
+def _base_fragments(root: Path, config: Config, commit: str) -> list[Fragment]:
+    def scanned(paths):
+        if root.is_file():
+            return [path for path in paths if path == root.name]
+        return select(paths, config.include, config.exclude)
+
+    files = changes.files_at(project_dir(root), commit, scanned)
+    return [f for rel, source in files for f in _extract(EXTENSIONS[Path(rel).suffix], rel, source)[0]]
+
+
+def _against_base(findings: list[Finding], changed: changes.Changes, base: list[Fragment]) -> list[Finding]:
+    existing = Counter(form for form, *_ in {(_form(f), f.loc, f.span) for f in base})
+    result = []
+    for finding in findings:
+        touched = [changes.touches(changed, [f]) for f in finding.locations]
+        if any(touched):
+            rule = finding.rule
+            # more copies of a rule the base already had, drift keeps its higher rule
+            if rule == "RD001" and 0 < existing[_form(finding.locations[0])] < finding.edits_required:
+                rule = "RD003"
+                finding = replace(finding, rule=rule, risk=risk.for_rule(rule))
+            hint = hints.build_hint(rule, list(finding.locations), finding.difference, touched)
+            finding = replace(finding, hint=hint, introduced_by_patch=True)
+        result.append(finding)
+    return result
+
+
+def _form(fragment: Fragment) -> str:
+    return render_tree(normalize(fragment))

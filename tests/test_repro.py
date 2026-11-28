@@ -28,7 +28,7 @@ def test_second_run_uses_the_same_config(tmp_path):
 
 def test_different_reports_are_a_tool_error(tmp_path, monkeypatch, capsys):
     only_here = Finding(id="x", rule="RD001", risk="MEDIUM", locations=tuple(PATCH_B))
-    monkeypatch.setattr(detect, "detect", lambda fragments, min_terms: [only_here])
+    monkeypatch.setattr(detect, "detect", lambda fragments, min_terms, **_: [only_here])
     assert verify(tmp_path) == 2
     captured = capsys.readouterr()
     assert "differ" in captured.err
