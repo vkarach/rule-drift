@@ -349,6 +349,19 @@ def _fold_bool_literals(node: tuple) -> tuple:
     return node
 
 
+def _mirror_cmp(node: tuple) -> tuple:
+    op, left, right = node[1], node[2], node[3]
+    if op not in _FLIP_CMP:
+        return node
+    if left[0] == "sub" and _is_numeric_lit(right):
+        return ("cmp", _FLIP_CMP[op], ("sub", left[2], left[1]), _make_lit(-right[2]))
+    return ("cmp", _FLIP_CMP[op], right, left)
+
+
+def _order_key(node: tuple) -> tuple[str, str]:
+    return _var_blind_key(node), render_tree(node)
+
+
 def _var_blind_key(node: Any) -> str:
     if isinstance(node, str):
         return node
@@ -367,7 +380,10 @@ def _var_blind_key(node: Any) -> str:
         parts = sorted(_var_blind_key(c) for c in node[1:])
         return f"{tag}({','.join(parts)})"
     if tag == "cmp":
-        return f"cmp({node[1]},{_var_blind_key(node[2])},{_var_blind_key(node[3])})"
+        return min(
+            f"cmp({op},{_var_blind_key(left)},{_var_blind_key(right)})"
+            for _, op, left, right in (node, _mirror_cmp(node))
+        )
     if tag == "call":
         fn = node[1] if isinstance(node[1], str) else _var_blind_key(node[1])
         args = ",".join(_var_blind_key(a) for a in node[2:])
@@ -468,11 +484,11 @@ def _canonicalize_linear_cmp(op: str, left: tuple, right: tuple) -> tuple | None
             return None
         if rhs_const == 0:
             # `a - b >= 0` -> `a >= b` (oriented canonically)
-            if _var_blind_key(pos) > _var_blind_key(neg):
+            if _order_key(pos) > _order_key(neg):
                 return ("cmp", _FLIP_CMP[op], neg, pos)
             return ("cmp", op, pos, neg)
         # Canonicalize sign of `pos - neg` by structural key
-        if _var_blind_key(pos) > _var_blind_key(neg):
+        if _order_key(pos) > _order_key(neg):
             return ("cmp", _FLIP_CMP[op], ("sub", neg, pos), _make_lit(-rhs_const))
         return ("cmp", op, ("sub", pos, neg), _make_lit(rhs_const))
 
@@ -501,12 +517,12 @@ def _orient_comparisons(node: tuple) -> tuple:
         lin = _canonicalize_linear_cmp(op, left, right)
         if lin is not None:
             return lin
+        oriented = ("cmp", op, left, right)
         if _is_lit(left) and not _is_lit(right):
-            return ("cmp", _FLIP_CMP[op], right, left)
-        if not _is_lit(left) and not _is_lit(right):
-            if _var_blind_key(left) > _var_blind_key(right):
-                return ("cmp", _FLIP_CMP[op], right, left)
-        return ("cmp", op, left, right)
+            return _mirror_cmp(oriented)
+        if not _is_lit(left) and not _is_lit(right) and _order_key(left) > _order_key(right):
+            return _mirror_cmp(oriented)
+        return oriented
     return node
 
 
@@ -886,8 +902,17 @@ def _var_contexts(node: tuple, target: str, path: str, acc: list[str]) -> None:
         _var_contexts(node[1], target, f"{path}.{tag}L", acc)
         _var_contexts(node[2], target, f"{path}.{tag}R", acc)
     elif tag == "cmp":
-        _var_contexts(node[2], target, f"{path}.cmpL({node[1]},{_var_blind_key(node[3])})", acc)
-        _var_contexts(node[3], target, f"{path}.cmpR({node[1]},{_var_blind_key(node[2])})", acc)
+        # Reading both spellings keeps the signature independent of which one was written
+        for _, op, left, right in (node, _mirror_cmp(node)):
+            _var_contexts(left, target, f"{path}.cmpL({op},{_var_blind_key(right)})", acc)
+            _var_contexts(right, target, f"{path}.cmpR({op},{_var_blind_key(left)})", acc)
+
+
+def _reads_backwards(node: tuple) -> bool:
+    left, right = node[2], node[3]
+    if left[0] == "sub" and _is_numeric_lit(right):
+        return render_tree(left[1]) > render_tree(left[2])
+    return not _is_lit(left) and not _is_lit(right) and render_tree(left) > render_tree(right)
 
 
 def _rename_and_sort(node: tuple, mapping: dict[str, str]) -> tuple:
@@ -908,13 +933,8 @@ def _rename_and_sort(node: tuple, mapping: dict[str, str]) -> tuple:
     if tag == "not":
         return ("not", _rename_and_sort(node[1], mapping))
     if tag == "cmp":
-        op = node[1]
-        left = _rename_and_sort(node[2], mapping)
-        right = _rename_and_sort(node[3], mapping)
-        if not _is_lit(left) and not _is_lit(right):
-            if render_tree(left) > render_tree(right):
-                return ("cmp", _FLIP_CMP[op], right, left)
-        return ("cmp", op, left, right)
+        renamed = ("cmp", node[1], _rename_and_sort(node[2], mapping), _rename_and_sort(node[3], mapping))
+        return _mirror_cmp(renamed) if _reads_backwards(renamed) else renamed
     if tag in ("and", "or"):
         children = [_rename_and_sort(c, mapping) for c in node[1:]]
         children.sort(key=render_tree)

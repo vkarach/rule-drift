@@ -314,13 +314,54 @@ def test_renaming_keeps_variable_comparison_in_text_order():
     assert n.render_tree(tree) == "$0.same < $1.same"
 
 
-@pytest.mark.xfail(strict=True, reason="two bare variables are renamed by position, so a mirrored comparison drifts")
-def test_mirrored_comparison_of_two_variables_is_the_same_rule():
-    ready = ("attr", "$o", "ready")
-    left = ("and", ("cmp", "<", "$used", "$limit"), ready)
-    right = ("and", ("cmp", ">", "$limit", "$used"), ready)
+READY = ("attr", "$o", "ready")
+USED_MINUS_LIMIT = ("sub", "$used", "$limit")
+LIMIT_MINUS_USED = ("sub", "$limit", "$used")
 
-    same(left, right)
+
+@pytest.mark.parametrize(
+    "left, right",
+    [
+        (("cmp", "<", "$used", "$limit"), ("cmp", ">", "$limit", "$used")),
+        (("cmp", "<=", "$used", "$limit"), ("cmp", ">=", "$limit", "$used")),
+        (("cmp", "==", "$used", "$limit"), ("cmp", "==", "$limit", "$used")),
+        (("cmp", ">", USED_MINUS_LIMIT, 5), ("cmp", "<", LIMIT_MINUS_USED, -5)),
+        (("cmp", "<", "$used", "$limit"), ("not", ("cmp", "<=", "$limit", "$used"))),
+        (
+            ("and", *(("cmp", "<", f"$low{i}", f"$high{i}") for i in range(3))),
+            ("and", *(("cmp", ">", f"$high{i}", f"$low{i}") for i in range(3))),
+        ),
+    ],
+)
+def test_mirrored_comparison_of_two_variables_is_the_same_rule(left, right):
+    same(("and", left, READY), ("and", right, READY))
+
+
+def test_mirrored_comparison_inside_a_call_is_the_same_rule():
+    same(
+        ("call", "check", ("cmp", "<", "$used", "$limit"), "$used"),
+        ("call", "check", ("cmp", ">", "$limit", "$used"), "$used"),
+    )
+
+
+def test_repeated_mirrored_comparison_is_stated_once():
+    once = ("cmp", "<", "$used", "$limit")
+
+    same(("and", once, ("cmp", ">", "$limit", "$used")), once)
+    assert n.normalize_tree(("and", once, ("cmp", "<=", "$limit", "$used"))) == lit(False)
+
+
+@pytest.mark.parametrize("op", ["<", "<=", ">", ">="])
+def test_which_side_of_a_comparison_a_variable_is_on_still_matters(op):
+    tree = lambda owner: ("and", ("cmp", op, "$used", "$limit"), ("attr", owner, "ready"))
+
+    assert n.normalize_tree(tree("$used")) != n.normalize_tree(tree("$limit"))
+
+
+def test_comparison_with_an_unknown_operator_keeps_its_operands_in_place():
+    tree = n.normalize_tree(("compare", ("attr", "$1", "b"), "<>", ("attr", "$0", "a")))
+
+    assert (tree[1], tree[2][2], tree[3][2]) == ("<>", "b", "a")
 
 
 def test_receivers_are_pinned_when_every_variable_is_one():
