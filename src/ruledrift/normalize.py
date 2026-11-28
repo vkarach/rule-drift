@@ -828,6 +828,21 @@ def needs_not_parens(node: tuple, rendered: str) -> bool:
     return False
 
 
+def shared_attribute_marks(*trees: tuple) -> dict[str, str]:
+    """Return `.attr` keys that make `render_tree` keep the object in front of `attr`."""
+    marks: dict[str, str] = {}
+    for tree in trees:
+        owners: dict[str, set[str]] = {}
+        stack = [tree]
+        while stack:
+            node = stack.pop()
+            if node[0] == "attr" and _is_var(node[1]):
+                owners.setdefault(node[2], set()).add(node[1][1])
+            stack.extend(child for child in node[1:] if isinstance(child, tuple))
+        marks.update({f".{attr}": "" for attr, objects in owners.items() if len(objects) > 1})
+    return marks
+
+
 def render_tree(
     node: tuple,
     *,
@@ -866,7 +881,7 @@ def render_tree(
         return f"{obj}[{idx}]"
     if tag == "attr":
         base = render_tree(node[1], human=human, names=names, num_formats=num_formats)
-        if human and _is_var(node[1]) and str(node[1][1]).startswith("$"):
+        if human and _is_var(node[1]) and str(node[1][1]).startswith("$") and f".{node[2]}" not in (names or ()):
             return str(node[2])
         return f"{base}.{node[2]}"
     if tag == "lit":

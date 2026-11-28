@@ -63,7 +63,7 @@ def test_case2_patch_b_fixture_three_copies_medium_rd001_and_report_compat():
 
     # End-to-end compatibility with Dev D's text_report and json_report!
     rep = Report("0.1.0", "0" * 64, "1" * 64, risk.overall(findings), findings)
-    assert "dispatch.py:4, dispatch.py:5, dispatch.py:6" in to_text(rep)
+    assert all(loc in to_text(rep) for loc in ("dispatch.py:4", "dispatch.py:5", "dispatch.py:6"))  # every copy, one per line
     assert '"rule": "RD001"' in to_json(rep)
 
 
@@ -139,7 +139,7 @@ def test_case11_comparison_drift_with_directional_counterexample():
     f = findings[0]
     assert f.rule == "RD002"
     assert f.risk == "HIGH"
-    assert f.difference[0] == "comparison differs: amount > 0 vs amount >= 1"
+    assert f.difference[0] == "comparison differs: amount > 0 (portal.py:4) vs amount >= 1 (batch.py:9)"
     assert "amount = 0.5" in f.difference[1]
     assert "satisfies 'amount > 0', fails 'amount >= 1'" in f.difference[1]
     assert "witness" not in f.hint

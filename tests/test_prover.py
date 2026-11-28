@@ -155,7 +155,7 @@ def test_prover_catches_subtle_vip_hold_bypass_bug_with_exact_counterexample():
     f = findings[0]
     assert f.rule == "RD002"
     assert f.risk == "HIGH"
-    assert f.difference[0] == "diverges when: hold && ready && vip"
+    assert f.difference[0] == "diverges when: hold && ready && vip [api.js:10 vs portal.js:3]"
     assert "hold=true" in f.difference[1]
     assert "ready=true" in f.difference[1]
     assert "vip=true" in f.difference[1]
@@ -290,6 +290,6 @@ def test_telecom_roaming_membership_equivalence_and_missing_country_witness():
     drift = detect([_frag("portal.py", 1, "portal", in_set), _frag("batch.py", 1, "batch", missing_de)])
     assert len(drift) == 1
     assert drift[0].rule == "RD002"
-    assert drift[0].difference[0] == "diverges when: active && region == 'DE'"
+    assert drift[0].difference[0] == "diverges when: active && region == 'DE' [batch.py:1 vs portal.py:1]"
     assert "active=true" in drift[0].difference[1]
     assert "region='DE'" in drift[0].difference[1]

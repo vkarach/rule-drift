@@ -49,17 +49,19 @@ uv run ruledrift check examples/patch_b
 ```
 
 ```
-✗ BLOCKED — 1 problem, merge not allowed
+✗ BLOCKED — 1 problem
 
 1. Same condition copied in 3 places  [RD001 · MEDIUM]
-   o.ready and not o.hold
-   dispatch.py:4, dispatch.py:5, dispatch.py:6
-   Fix: Extract the rule into one function and call it from portal, api and batch.
+   condition  o.ready and not o.hold
+   copies     dispatch.py:4   portal
+              dispatch.py:5   api
+              dispatch.py:6   batch
+   fix        Extract the rule into one function and call it from portal, api and batch.
 
 ruledrift 0.1.0 · input be05e866a18d
 ```
 
-The first line is the verdict. It is the only colored line, and color is off when the output is not a
+The first line is the verdict, the only colored line (labels are dimmed). Color is off when the output is not a
 terminal or `NO_COLOR` is set.
 
 ## Verdicts and exit codes
@@ -85,10 +87,13 @@ gives a concrete input on which the copies disagree:
 
 ```
 1. Copied conditions no longer match  [RD002 · HIGH]
-   order.ready and not order.hold and order.label
-   dispatch.py:5, dispatch.py:9, dispatch.py:13
-   missing term: label (absent in dispatch.py:13; present in 2 of 3 copies)
-   witness: hold=false, label=false, ready=true
+   condition  order.ready and not order.hold and order.label
+   copies     dispatch.py:5    portal_can_dispatch
+              dispatch.py:9    api_can_dispatch
+              dispatch.py:13   batch_can_dispatch
+   why        missing term: label (absent in dispatch.py:13; present in 2 of 3 copies)
+   example    hold=false, label=false, ready=true
+   fix        Add missing 'label' to dispatch.py:13 and extract one shared function.
 ```
 
 ## Commands
@@ -131,7 +136,8 @@ docker build -t ruledrift .
 docker run --rm -v "$PWD/examples/patch_b:/project:ro" ruledrift
 ```
 
-The default container command is `check /project --verify-repro --out /out`.
+The default container command is `check /project --verify-repro --no-cache --out /out`. The image
+includes pytest for `--experiment` with Python test commands; it has no Node.js.
 
 ## Config
 
@@ -191,6 +197,8 @@ The odd inputs are created in a temporary folder. Exit 0 means all 26 cases beha
 - A condition inside a plain `if` that does work (`if order.ready and not order.hold: send(order)`)
   and comprehension filters are not extracted yet.
 - Copies are compared within one language.
+- In JavaScript, a copy that destructures its fields (`({ paid }) => ...`) is not matched with a copy
+  that reads them as `order.paid`.
 
 ## Team
 

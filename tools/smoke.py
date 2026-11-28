@@ -18,7 +18,7 @@ COPY = "def portal(o):\n    return o.ready and not o.hold\n\n\ndef api(o):\n    
 
 def ruledrift(*args: str, out: Path) -> tuple[int, str]:
     run = subprocess.run([sys.executable, "-m", "ruledrift", *args, "--out", str(out)],
-                         capture_output=True, text=True, env={**os.environ, "NO_COLOR": "1"})
+                         capture_output=True, encoding="utf-8", env={**os.environ, "NO_COLOR": "1"})
     return run.returncode, run.stdout + run.stderr
 
 
@@ -98,6 +98,7 @@ def examples() -> list[tuple[str, list[str], int, str]]:
 
 
 def main() -> int:
+    sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
     with tempfile.TemporaryDirectory() as name:
         tmp = Path(name)
         cases = examples() + odd_inputs(tmp)

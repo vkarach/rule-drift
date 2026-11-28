@@ -19,7 +19,7 @@ def test_case_12_patch_a_against_patch_b(tmp_path, capsys):
     assert out.out.splitlines()[0] == "patch_a is easier to change: LOW vs MEDIUM"
     assert data["a"]["summary"] == {"verdict": "PASSED", "risk": "LOW", "copies": 0, "edits": 1, "drifted": 0}
     assert data["b"]["summary"] == {"verdict": "BLOCKED", "risk": "MEDIUM", "copies": 3, "edits": 3, "drifted": 0}
-    assert "dispatch.py:4, dispatch.py:5, dispatch.py:6" in out.out
+    assert all(loc in out.out for loc in ("dispatch.py:4", "dispatch.py:5", "dispatch.py:6"))  # every copy, one per line
 
 
 def test_same_input_gives_the_same_compare_json(tmp_path, capsys):

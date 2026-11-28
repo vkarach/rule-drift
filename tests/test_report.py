@@ -30,4 +30,4 @@ def test_sample_report_matches_the_model():
 
 
 def test_text_report_prints_file_and_line_of_every_copy():
-    assert "dispatch.py:4, dispatch.py:5, dispatch.py:6" in to_text(SAMPLE_REPORT)
+    assert all(loc in to_text(SAMPLE_REPORT) for loc in ("dispatch.py:4", "dispatch.py:5", "dispatch.py:6"))  # every copy, one per line
