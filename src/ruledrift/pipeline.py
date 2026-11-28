@@ -12,8 +12,7 @@ def run(root: Path, config: Config) -> Report:
     digest = hashlib.sha256()
     fragments: list[Fragment] = []
     skipped: list[str] = []
-    for path in discover(root, config.exclude):
-        rel = path.name if root.is_file() else path.relative_to(root).as_posix()
+    for rel, path in discover(root, config.include, config.exclude):
         source = path.read_bytes()
         digest.update(rel.encode() + b"\0" + hashlib.sha256(source).digest())
         language = EXTENSIONS[path.suffix]
@@ -21,7 +20,7 @@ def run(root: Path, config: Config) -> Report:
         if tree.root_node.has_error:
             skipped.append(rel)
         fragments += adapters.extract(language, rel, tree, source)
-    findings = detect.detect(fragments)
+    findings = detect.detect(fragments, config.min_terms)
     return Report(
         tool_version=__version__,
         config_hash=config.digest(),

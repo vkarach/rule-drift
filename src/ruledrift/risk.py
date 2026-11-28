@@ -1,5 +1,11 @@
 from .model import RISK_ORDER, Finding, Risk
 
+RULE_RISK: dict[str, Risk] = {"RD001": "MEDIUM", "RD002": "HIGH", "RD003": "MEDIUM"}
+
+
+def for_rule(rule: str) -> Risk:
+    return RULE_RISK[rule]
+
 
 def overall(findings: list[Finding]) -> Risk:
     active = [f.risk for f in findings if not f.ignored]
