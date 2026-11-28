@@ -38,6 +38,26 @@ class Finding:
     introduced_by_patch: bool = False
 
 
+@dataclass(frozen=True)
+class PathResult:
+    name: str
+    after_one_edit: str  # PASS | FAIL | error
+    after_all_edits: str
+    note: str = ""  # why a result is an error
+
+
+@dataclass(frozen=True)
+class Experiment:
+    target: str = ""  # file:symbol
+    attribute: str = ""
+    edits_required: int = 0
+    paths: tuple[PathResult, ...] = ()
+    tests_after: str = ""  # existing tests after all edits: PASS | FAIL | error
+    diff_one: str = ""
+    diff_all: str = ""
+    error: str = ""  # why the experiment did not complete
+
+
 @dataclass
 class Report:
     tool_version: str
@@ -48,3 +68,4 @@ class Report:
     skipped: list[str] = field(default_factory=list)
     unreadable: list[str] = field(default_factory=list)  # any entry makes the check incomplete
     base: str = ""  # commit the patch is compared with, empty without --base
+    experiment: Experiment | None = None  # set only with --experiment
