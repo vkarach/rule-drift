@@ -137,8 +137,8 @@ def _pair_drift(
     *,
     min_shared_terms: int = 2,
     max_extra_terms: int = 1,
-) -> tuple[str, str] | None:
-    """Return (kind, description) if equivalence classes c1 and c2 represent drifted copies."""
+) -> tuple[str, str, str | None] | None:
+    """Return `(kind, headline, witness)` if equivalence classes c1 and c2 represent drifted copies."""
     t1, t2 = c1.terms, c2.terms
     shared = t1 & t2
     only1 = t1 - t2
@@ -148,10 +148,10 @@ def _pair_drift(
     if len(shared) >= min_shared_terms:
         if len(only1) == 0 and 1 <= len(only2) <= max_extra_terms:
             added = ", ".join(sorted(render_tree(e, human=True) for e in only2))
-            return ("extra_term", f"extra/missing term: {added}")
+            return ("extra_term", f"extra/missing term: {added}", None)
         if len(only2) == 0 and 1 <= len(only1) <= max_extra_terms:
             added = ", ".join(sorted(render_tree(e, human=True) for e in only1))
-            return ("extra_term", f"extra/missing term: {added}")
+            return ("extra_term", f"extra/missing term: {added}", None)
 
     # Drift A4: copies of 2+ terms differing in one comparison on the same operand
     # (supports both literal bounds `amount > 0 vs >= 1` AND relational `balance >= total vs > total`)
@@ -169,11 +169,9 @@ def _pair_drift(
                 witness = _numeric_counterexample(ordered_e1, ordered_e2)
                 if witness is None:
                     sem = semantic_compare(ordered_e1, ordered_e2)
-                    if sem is not None and sem.counterexample is not None:
-                        witness = sem.counterexample
-                if witness is not None:
-                    return ("comparison", f"comparison differs: {s1} vs {s2} (e.g. {witness})")
-                return ("comparison", f"comparison differs: {s1} vs {s2}")
+                    if sem is not None and sem.compact_witness is not None:
+                        witness = sem.compact_witness
+                return ("comparison", f"comparison differs: {s1} vs {s2}", witness)
 
     # Semantic Prover Drift: catches subtle branch/ternary/membership drift:
     # - >= 3 shared essential atoms with Jaccard >= 0.50 (e.g. VIP !hold bypass bug), OR
@@ -196,14 +194,12 @@ def _pair_drift(
         if (shared_ess >= 3 and sym_diff_ess <= 1) or (shared_ess >= 2 and sym_diff_ess == 0 and has_theory):
             diff = semantic_compare(c1.tree, c2.tree)
             if diff is not None and not diff.equivalent and diff.jaccard >= 0.50:
-                if diff.diff_formula is not None and diff.counterexample is not None:
-                    return (
-                        "semantic",
-                        f"semantic logic drift: diverges when ({diff.diff_formula}) [e.g. {diff.counterexample}]",
-                    )
-                if diff.counterexample is not None:
-                    return ("semantic", f"semantic logic drift: {diff.counterexample}")
-                return ("semantic", f"semantic logic drift (overlap {diff.jaccard:.0%})")
+                headline = (
+                    f"diverges when: {diff.diff_formula}"
+                    if diff.diff_formula is not None
+                    else f"semantic logic drift (overlap {diff.jaccard:.0%})"
+                )
+                return ("semantic", headline, diff.compact_witness)
 
     return None
 
@@ -272,7 +268,7 @@ def detect(
 
     # 3. Connect drifted equivalence classes within the same language
     uf = _UnionFind(len(classes))
-    edge_diffs: dict[tuple[int, int], str] = {}
+    edge_diffs: dict[tuple[int, int], tuple[str, str | None]] = {}
     edge_pairs: dict[tuple[int, int], tuple[tuple, tuple]] = {}
     for i in range(len(classes)):
         for j in range(i + 1, len(classes)):
@@ -281,7 +277,7 @@ def detect(
             drift = _pair_drift(classes[i], classes[j])
             if drift is not None:
                 uf.union(i, j)
-                edge_diffs[(i, j)] = drift[1]
+                edge_diffs[(i, j)] = (drift[1], drift[2])
                 edge_pairs[(i, j)] = (classes[i].tree, classes[j].tree)
 
     components: dict[int, list[int]] = {}
@@ -325,36 +321,45 @@ def detect(
                 for term in _conjunctive_terms(item.norm_tree):
                     term_counts[term] = term_counts.get(term, 0) + 1
 
-            enriched: set[str] = set()
-            for (i, j), diff in sorted(edge_diffs.items()):
+            headlines: set[str] = set()
+            witnesses: set[str] = set()
+            for (i, j), (headline, witness) in sorted(edge_diffs.items()):
                 if not (i in comp_set and j in comp_set):
                     continue
-                if diff.startswith("extra/missing term: "):
-                    label = diff.removeprefix("extra/missing term: ")
+                if headline.startswith("extra/missing term: "):
+                    label = headline.removeprefix("extra/missing term: ")
+                    matched_term = None
                     matched_cnt = None
                     for term, cnt in term_counts.items():
                         if render_tree(term, human=True) == label:
+                            matched_term = term
                             matched_cnt = cnt
                             break
-                    base_msg = (
-                        f"missing term: {label} (present in {matched_cnt} of {total_copies} copies)"
-                        if matched_cnt is not None and matched_cnt < total_copies
-                        else diff
-                    )
-                    # Attach exact minimized F1 XOR F2 condition + concrete witness!
+                    if matched_term is not None and matched_cnt is not None and matched_cnt < total_copies:
+                        absent_locs = [
+                            f"{m.fragment.loc.file}:{m.fragment.loc.start_line}"
+                            for m in comp_items
+                            if matched_term not in _conjunctive_terms(m.norm_tree)
+                        ]
+                        absent_s = ", ".join(absent_locs[:3])
+                        if len(absent_locs) > 3:
+                            absent_s += f" +{len(absent_locs) - 3} more"
+                        headlines.add(
+                            f"missing term: {label} (absent in {absent_s}; present in {matched_cnt} of {total_copies} copies)"
+                        )
+                    else:
+                        headlines.add(headline)
                     t_a, t_b = edge_pairs[(i, j)]
                     sem = semantic_compare(t_a, t_b)
-                    if sem is not None and sem.diff_formula is not None and sem.counterexample is not None:
-                        enriched.add(
-                            f"{base_msg} [diverges when ({sem.diff_formula}); witness: {sem.counterexample}]"
-                        )
-                    elif sem is not None and sem.counterexample is not None:
-                        enriched.add(f"{base_msg} [witness: {sem.counterexample}]")
-                    else:
-                        enriched.add(base_msg)
+                    if sem is not None and sem.compact_witness is not None:
+                        witnesses.add(f"witness: {sem.compact_witness}")
                 else:
-                    enriched.add(diff)
-            differences = sorted(enriched)
+                    headlines.add(headline)
+                    if witness is not None:
+                        witnesses.add(f"witness: {witness}")
+
+            # Put crisp human-readable headlines first, compact witness entries after (for JSON/HTML/agents)
+            differences = sorted(headlines) + sorted(witnesses)
 
         rule = "RD002" if is_drift else "RD001"
         finding_risk = risk_mod.for_rule(rule)

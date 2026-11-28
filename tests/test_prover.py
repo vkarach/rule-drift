@@ -155,12 +155,11 @@ def test_prover_catches_subtle_vip_hold_bypass_bug_with_exact_counterexample():
     f = findings[0]
     assert f.rule == "RD002"
     assert f.risk == "HIGH"
-    assert len(f.difference) == 1
-    # Exact synthesized exploit payload: hold=true, ready=true, vip=true!
-    diff = f.difference[0]
-    assert "hold=true" in diff
-    assert "ready=true" in diff
-    assert "vip=true" in diff
+    assert f.difference[0] == "diverges when: hold && ready && vip"
+    assert "hold=true" in f.difference[1]
+    assert "ready=true" in f.difference[1]
+    assert "vip=true" in f.difference[1]
+    assert len(f.hint) < 100
 
 
 def test_case3_missing_term_now_includes_concrete_boolean_witness():
@@ -177,11 +176,12 @@ def test_case3_missing_term_now_includes_concrete_boolean_witness():
     ])
     assert len(findings) == 1
     assert findings[0].rule == "RD002"
-    diff = findings[0].difference[0]
-    assert "missing term: label" in diff
-    assert "hold=false" in diff
-    assert "label=false" in diff
-    assert "ready=true" in diff
+    assert findings[0].difference[0] == "missing term: label (absent in batch.js:2; present in 1 of 2 copies)"
+    witness = findings[0].difference[1]
+    assert witness.startswith("witness: ")
+    assert "hold=false" in witness
+    assert "label=false" in witness
+    assert "ready=true" in witness
 
 
 def test_prover_rejects_disjoint_opposite_rules_and_tautologies():
@@ -222,7 +222,7 @@ def test_linear_arithmetic_equivalence_and_drift_witness():
     ])
     assert len(drift_findings) == 1
     assert drift_findings[0].rule == "RD002"
-    assert "amount = 10" in drift_findings[0].difference[0]
+    assert any("amount = 10" in d for d in drift_findings[0].difference)
 
 
 def test_relational_trichotomy_equivalence_and_boundary_drift():
@@ -256,7 +256,7 @@ def test_relational_trichotomy_equivalence_and_boundary_drift():
     ])
     assert len(drift) == 1
     assert drift[0].rule == "RD002"
-    assert "balance == total" in drift[0].difference[0]
+    assert any("balance == total" in d for d in drift[0].difference)
 
 
 def test_telecom_roaming_membership_equivalence_and_missing_country_witness():
@@ -290,5 +290,6 @@ def test_telecom_roaming_membership_equivalence_and_missing_country_witness():
     drift = detect([_frag("portal.py", 1, "portal", in_set), _frag("batch.py", 1, "batch", missing_de)])
     assert len(drift) == 1
     assert drift[0].rule == "RD002"
-    assert "active=true" in drift[0].difference[0]
-    assert "region='DE'" in drift[0].difference[0]
+    assert drift[0].difference[0] == "diverges when: active && region == 'DE'"
+    assert "active=true" in drift[0].difference[1]
+    assert "region='DE'" in drift[0].difference[1]
