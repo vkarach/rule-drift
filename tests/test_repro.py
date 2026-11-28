@@ -15,7 +15,7 @@ def verify(out: Path, *extra: str) -> int:
 
 
 def test_prints_the_hash_of_the_report(tmp_path, capsys):
-    assert verify(tmp_path) == 0
+    assert verify(tmp_path) == 1  # Patch B triggers RD001 at the default MEDIUM threshold.
     digest = hashlib.sha256((tmp_path / "report.json").read_bytes()).hexdigest()
     assert f"reproducible: report.json sha256 {digest}" in capsys.readouterr().out
 
