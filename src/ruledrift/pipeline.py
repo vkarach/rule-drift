@@ -30,7 +30,9 @@ def run(
         unreadable.append(rel)
         on_unreadable(rel, exc)
 
+    files = 0
     for rel, path in discover(root, config.include, config.exclude, cannot_read):
+        files += 1
         try:
             source = path.read_bytes()
         except OSError as exc:
@@ -45,6 +47,8 @@ def run(
         fragments += found
         if error:
             skipped.append(rel)
+    if not files and not unreadable:  # nothing was checked, so this must not look like a pass
+        raise ValueError(f"no Python or JavaScript files found in {root}")
     findings = detect.detect(fragments, config.min_terms, ignored_ids=frozenset(config.ignore))
     if commit:
         changed = changes.changed_lines(folder, commit, skip=unreadable)

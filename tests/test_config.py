@@ -51,4 +51,5 @@ def test_config_next_to_a_single_file_is_used(tmp_path):
 
 def test_project_config_is_used_without_the_flag(tmp_path):
     (tmp_path / "ruledrift.toml").write_text('fail_on = "LOW"\n', encoding="utf-8")
+    (tmp_path / "a.py").write_text("x = 1\n", encoding="utf-8")
     assert _check(tmp_path, tmp_path / "out") == 1
