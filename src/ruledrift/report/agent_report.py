@@ -21,6 +21,10 @@ def to_agent(report: Report, fail_on: str = "MEDIUM") -> str:
         lines += [f"  difference: {d}" for d in f.difference]
         if f.hint:
             lines.append(f"  fix: {f.hint}")
+    if (e := report.experiment) and e.paths:
+        missed = [p.name for p in e.paths if p.after_one_edit != "PASS"]
+        lines.append(f"experiment: require {e.attribute}; one edit in {e.target} misses "
+                     f"{', '.join(missed) or 'nothing'}; edits required {e.edits_required}")
     for f in older:
         lines.append(f"older, not judged: {f.rule} " + ", ".join(f"{c.loc.file}:{c.loc.start_line}" for c in f.locations))
     if state == "INCOMPLETE":

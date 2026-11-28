@@ -87,6 +87,8 @@ def to_text(report: Report, fail_on: str = "MEDIUM", color: bool = False) -> str
     lines[1:1] = [f"  cannot read: {path}" for path in report.unreadable]
     if report.skipped:
         lines += ["", "Partially parsed (syntax errors): " + ", ".join(report.skipped)]
+    if report.experiment:
+        lines += [""] + experiment_lines(report.experiment)
 
     footer = [f"ruledrift {report.tool_version}"]
     if report.base:
@@ -94,6 +96,28 @@ def to_text(report: Report, fail_on: str = "MEDIUM", color: bool = False) -> str
     footer.append(f"input {report.input_hash[:12]}")
     lines += ["", _paint(" · ".join(footer), "dim", color)]
     return "\n".join(lines) + "\n"
+
+
+def experiment_lines(e) -> list[str]:
+    """What one edit does to every path, next to editing every copy."""
+    if not e.paths:
+        return [f"Experiment: {e.error or 'no probes were run'}"]
+    missed = [p.name for p in e.paths if p.after_one_edit != "PASS"]
+    if missed:
+        head = (f"Experiment: one edit in {e.target} misses {_plural(len(missed), 'path')} "
+                f"({', '.join(missed)}); {_plural(e.edits_required, 'edit')} needed")
+    else:
+        head = f"Experiment: one edit in {e.target} reaches every path"
+    every = f"every copy ({_plural(e.edits_required, 'edit')})"
+    width = max(len(p.name) for p in e.paths) + 4
+    lines = [head, f"   require {e.attribute}",
+             "   " + "".ljust(width) + "one edit".ljust(12) + every]
+    lines += ["   " + p.name.ljust(width) + p.after_one_edit.ljust(12) + p.after_all_edits
+              + (f"  ({p.note})" if p.note else "") for p in e.paths]
+    lines.append(f"   existing tests after every edit: {e.tests_after or 'not run'}")
+    if e.error:
+        lines.append(f"   stopped: {e.error}")
+    return lines
 
 
 def not_checked(reason: str, color: bool = False) -> str:

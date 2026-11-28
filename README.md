@@ -94,7 +94,7 @@ gives a concrete input on which the copies disagree:
 ## Commands
 
 ```
-ruledrift check <path> [--base <rev>] [--format text|agent] [--verify-repro] [--no-cache] [--config <file>] [--out <dir>]
+ruledrift check <path> [--base <rev>] [--format text|agent] [--experiment] [--verify-repro] [--no-cache] [--config <file>] [--out <dir>]
 ruledrift compare <path_a> <path_b> [--verify-repro] [--out <dir>]
 ```
 
@@ -102,6 +102,7 @@ ruledrift compare <path_a> <path_b> [--verify-repro] [--out <dir>]
 |---|---|
 | `--base main` | judge only what the patch changed since `main`, including uncommitted and untracked files; older findings are listed apart and do not block |
 | `--format agent` | compact output for coding agents, see [docs/agent-integration.md](docs/agent-integration.md) |
+| `--experiment` | apply a new requirement from `experiment.toml` to one copy, then to every copy, in a temporary copy of the project, and run the probes: shows which paths one edit misses |
 | `--verify-repro` | run a second time in a fresh process, compare `report.json` byte by byte and print its SHA-256 |
 | `--no-cache` | parse every file again (by default unchanged files are reused) |
 | `--out` | folder for the reports, default `ruledrift-out` |
