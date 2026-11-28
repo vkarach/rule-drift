@@ -56,7 +56,7 @@ def _problem(n: int, finding: Finding, color: bool = False) -> list[str]:
     width = max((len(f"{c.loc.file}:{c.loc.start_line}") for c in finding.locations), default=0) + 3
     for i, c in enumerate(finding.locations):
         where = f"{c.loc.file}:{c.loc.start_line}"
-        lines += _row("copies" if i == 0 else "", (where.ljust(width) + c.symbol).rstrip(), color)
+        lines += _row("copies" if i == 0 else "", (where.ljust(width) + c.symbol + (f" ({c.decision})" if c.decision else "")).rstrip(), color)
     why = [d for d in finding.difference if not d.startswith("witness: ")]
     examples = [d.removeprefix("witness: ") for d in finding.difference if d.startswith("witness: ")]
     for label, values in (("why", why), ("example", examples)):
@@ -82,6 +82,8 @@ def verdict(report: Report, fail_on: str) -> tuple[str, str]:
         return "BLOCKED", _plural(len(judged), 'problem')
     if judged:
         return "PASSED", f"{_plural(len(judged), 'problem')} below the {fail_on} limit"
+    if report.coverage and report.coverage["eligible"] == 0:
+        return "PASSED", "no eligible conditions to compare"
     return "PASSED", "no problems found"
 
 
@@ -104,6 +106,12 @@ def to_text(report: Report, fail_on: str = "MEDIUM", color: bool = False) -> str
             note = "ignored" if f.ignored else "not touched by this patch"
             lines.append(_paint(f"   {f.rule} · {f.risk}  {_where(f)}  ({note})", "dim", color))
     lines[1:1] = [f"  cannot read: {path}" for path in report.unreadable]
+    if report.coverage:
+        lines.append("  coverage: files read={files_read}, predicates extracted={extracted}, "
+                     "eligible={eligible}".format(**report.coverage))
+    lines.extend(f"  analysis limit: {note}" for note in report.analysis_notes[:10])
+    if len(report.analysis_notes) > 10:
+        lines.append(f"  all {len(report.analysis_notes)} analysis notes are in report.json")
     if report.skipped:
         lines += ["", "Partially parsed (syntax errors): " + ", ".join(report.skipped)]
     if report.experiment:

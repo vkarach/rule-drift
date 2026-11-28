@@ -13,6 +13,9 @@ def to_agent(report: Report, fail_on: str = "MEDIUM") -> str:
     state = verdict(report, fail_on)[0].split()[0]  # "INCOMPLETE CHECK" -> INCOMPLETE
     lines = [f"RULEDRIFT {state} risk={report.risk} problems={len(judged)} fail_on={fail_on}"]
     lines += [f"cannot read: {path}" for path in report.unreadable]
+    if report.coverage:
+        lines.append("coverage: extracted={extracted} eligible={eligible}".format(**report.coverage))
+    lines.extend(f"analysis limit: {note}" for note in report.analysis_notes)
     for f in judged:
         lines.append(f"[{f.rule} {f.risk}] id={f.id} {_title(f)}")
         lines.append(f"  at: {_at(f)}")
@@ -34,6 +37,10 @@ def to_agent(report: Report, fail_on: str = "MEDIUM") -> str:
                      "Never add ids to the ignore list yourself.")
     elif judged:
         lines.append("next: problems are below the limit; fix them if cheap, then you can hand the code over.")
+    elif report.coverage and report.coverage["eligible"] == 0:
+        lines.append("next: no eligible predicates were compared.")
+    elif report.analysis_notes:
+        lines.append("next: review the listed analysis limits.")
     else:
         lines.append("next: no problems, you can hand the code over.")
     return "\n".join(lines) + "\n"

@@ -22,7 +22,7 @@ _COMPARISONS = {"===": "==", "!==": "!=", "<": "<", "<=": "<=", ">": ">", ">=": 
 _PREDICATES = {"==", "!=", "in", "instanceof"}
 
 
-def extract(file: str, tree: Tree, source: bytes) -> list[Fragment]:
+def extract(file: str, tree: Tree, source: bytes, notes: list[str] | None = None) -> list[Fragment]:
     """Extract JavaScript arrow, return, and guard conditions in source order."""
     fragments: list[Fragment] = []
     scope_names: dict[Node, set[str]] = {}
@@ -48,6 +48,8 @@ def extract(file: str, tree: Tree, source: bytes) -> list[Fragment]:
                 continue
             group = guard_group(node, source, grouped_guards, _guard)
             if group is None:
+                if notes is not None:
+                    notes.append(f"{file}:{node.start_point.row + 1}: JavaScript branch has no standalone guard fragment")
                 continue
             expressions, outcome = group
             form = "accept" if outcome == "true" else "reject"

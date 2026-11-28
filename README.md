@@ -142,7 +142,7 @@ the time or the machine. The same code, rules and tool version give the same `re
 ```
 $ ruledrift check examples/patch_b --verify-repro
 ...
-reproducible: report.json sha256 dbcccd070dc21a305b83a46df7afb2afdb16693a84c82245f4cb8e9f451be77c
+reproducible: report.json sha256 0af0557d0bc39c263b0179ce6dc0707c23b1d2629863e3e0022d1a56d8c1a582
 ```
 
 Dependencies are pinned in `uv.lock`; the Docker image pins its base images by digest:
@@ -199,8 +199,8 @@ The odd inputs are created in a temporary folder. Exit 0 means all 26 cases beha
 ## How it works
 
 1. tree-sitter parses Python and JavaScript; a file with a syntax error is still analysed where possible.
-2. Conditions are taken from `return` values, lambdas and arrow functions, and guard clauses
-   (`if (...) raise / return false`).
+2. The adapters extract predicates from supported returns, lambdas, arrow functions and guards.
+   In Python they also follow action branches, comprehension filters and returned predicate fields.
 3. Each condition is normalized: names become placeholders, terms are put in a fixed order,
    negations are pushed down.
 4. Equal conditions form a group (RD001); copies that share most terms but differ are checked
@@ -210,11 +210,21 @@ The odd inputs are created in a temporary folder. Exit 0 means all 26 cases beha
 ## Limitations
 
 - Python and JavaScript only.
-- A condition inside a plain `if` that does work (`if order.ready and not order.hold: send(order)`)
-  and comprehension filters are not extracted yet.
-- Copies are compared within one language.
+- Python extracts action branches, conditional returns, single-loop comprehension filters,
+  explicit predicates in returned dictionaries, and adjacent local predicate assignments.
+  Earlier branches, enclosing tests and consecutive exit guards contribute to the path.
+  Conditions outside this subset can require additional control-flow or data-flow analysis.
+  The `coverage` field counts files read, predicates extracted and predicates eligible for comparison.
+  Recognized limitations are listed under `analysis_notes` in JSON and in the console.
+  The JavaScript adapter supports returns, arrow functions and guards.
 - In JavaScript, a copy that destructures its fields (`({ paid }) => ...`) is not matched with a copy
   that reads them as `order.paid`.
+- Copies are compared within one language. With `--base`, an unambiguous file, symbol
+  and use of a condition can identify former copies even after lines move. A modeled
+  difference with a counterexample supplies additional evidence for RD002.
+- In `experiment.toml`, optional `[target].line` (one-based, start of the editable
+  condition) selects a predicate when a function contains several. Ambiguous targets
+  produce a diagnostic.
 
 ## Team
 

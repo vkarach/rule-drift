@@ -12,7 +12,7 @@ def test_pipeline_reports_syntax_error_and_continues(tmp_path, monkeypatch):
     (tmp_path / valid).write_bytes(valid_source)
     parsed_files = {}
 
-    def record(file, tree, source):
+    def record(file, tree, source, **kwargs):
         parsed_files[file] = (tree.root_node.has_error, source)
         return []
 

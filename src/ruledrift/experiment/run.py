@@ -84,6 +84,9 @@ def _target(copy: Path, spec: Spec) -> Fragment:
     fragments = adapters.extract(language, spec.file, parse(language, source), source)
     matches = [fragment for fragment in fragments if fragment.symbol == spec.symbol]
     where = f"{spec.file}:{spec.symbol}"
+    if spec.line is not None:
+        matches = [f for f in matches if source.count(b"\n", 0, f.span[0]) + 1 == spec.line]
+        where += f":{spec.line}"
     if not matches:
         raise _Stop(f"no condition found in {where}")
     if len(matches) > 1:

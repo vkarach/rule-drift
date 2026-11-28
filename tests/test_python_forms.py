@@ -14,7 +14,6 @@ def extract(source):
 @pytest.mark.parametrize(
     "source",
     [
-        "def f(o):\n    if o.a and o.b:\n        o.log()\n        return False\n",
         "class A:\n    if flag.a and flag.b:\n        return False\n",
         "def f(o):\n    if:\n        if o.a:\n            raise ValueError\n",
         "def f(o):\n    if o.x:\n        pass\n    elif:\n        pass\n    else:\n        if o.a:\n            return False\n",

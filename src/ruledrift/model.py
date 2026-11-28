@@ -23,6 +23,7 @@ class Fragment:
     tree: tuple  # language-neutral condition tree with name placeholders
     bindings: tuple[tuple[str, str], ...]  # placeholder -> local name
     text: str  # source text, for the report
+    decision: str = ""  # observable use, when known
 
 
 @dataclass(frozen=True)
@@ -69,3 +70,5 @@ class Report:
     unreadable: list[str] = field(default_factory=list)  # any entry makes the check incomplete
     base: str = ""  # commit the patch is compared with, empty without --base
     experiment: Experiment | None = None  # set only with --experiment
+    analysis_notes: list[str] = field(default_factory=list)
+    coverage: dict[str, int] = field(default_factory=dict)

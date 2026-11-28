@@ -15,7 +15,7 @@ TREES = {"ready": ("and", READY, FREE), "labelled": ("and", READY, FREE, ("attr"
 
 @pytest.fixture(autouse=True)
 def one_rule_per_line(monkeypatch):
-    def extract(language, file, tree, source):
+    def extract(language, file, tree, source, **kwargs):
         return [
             Fragment(language, Location(file, number, number), (0, 0), "", "accept", TREES[words[1]], (("$0", "o"),), "")
             for number, words in enumerate((line.split() for line in source.decode().splitlines()), 1)

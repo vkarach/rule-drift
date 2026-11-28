@@ -15,6 +15,7 @@ class Spec:
     test_command: str
     probes: tuple[tuple[str, str], ...]  # (path name, command) in file order
     timeout: float
+    line: int | None = None
 
 
 def load(folder: Path) -> Spec | None:
@@ -32,6 +33,9 @@ def load(folder: Path) -> Spec | None:
     timeout = data.get("timeout", DEFAULT_TIMEOUT)
     if type(timeout) not in (int, float) or not timeout > 0:
         raise ValueError(f"{path}: timeout must be a positive number, got {timeout!r}")
+    line = target.get("line")
+    if line is not None and (type(line) is not int or line < 1):
+        raise ValueError(f"{path}: target.line must be a positive integer")
     return Spec(
         file=_inside(path, _text(path, target, "file", "target.")),
         symbol=_text(path, target, "symbol", "target."),
@@ -39,6 +43,7 @@ def load(folder: Path) -> Spec | None:
         test_command=_text(path, data, "test_command"),
         probes=tuple((name, _text(path, probes, name, "probes.")) for name in probes),
         timeout=timeout,
+        line=line,
     )
 
 
