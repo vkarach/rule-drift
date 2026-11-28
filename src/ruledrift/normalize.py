@@ -1,6 +1,620 @@
+"""Canonical normalization of language-neutral condition trees (Stage 1 A1, Stage 2 A4).
+
+Operates on the tuple S-expression contract in `model.Fragment.tree`, e.g.:
+    ("and", ("attr", "$0", "ready"), ("not", ("attr", "$0", "hold")))
+
+Mathematical & algebraic canonicalization passes (all 100% deterministic):
+1. Uniform lowering of adapter tuple conventions (vars, attrs, calls, cmp, literals).
+2. Reject-to-accept duality (`form == "reject"` -> `Not(tree)`).
+3. Boolean literal folding (`x == true -> x`, `x != false -> x`).
+4. Comparison orientation (`0 < x -> x > 0`).
+5. Negation Normal Form (De Morgan, double negation, negated comparisons `!(x <= 0) -> x > 0`).
+6. Associative flattening, idempotence, complement law (`a && !a -> false`),
+   absorption law (`a && (a || b) -> a`), and distributive factoring
+   (`(a && b) || (a && c) -> a && (b || c)`).
+7. Numeric bound subsumption inside `and` (`x > 0 && x >= 10 -> x >= 10`).
+8. Existence-check noise stripping (`x && x.attr`, `x != null && x.attr`).
+9. Order-independent canonical alpha-renaming (`$0, $1, ...`) and operand sorting.
+"""
+
+from __future__ import annotations
+
+from itertools import permutations
+from typing import Any
+
 from .model import Fragment
+
+COMPARE_OPS = frozenset({"==", "!=", "<", "<=", ">", ">="})
+
+_NEGATE_CMP: dict[str, str] = {
+    "==": "!=",
+    "!=": "==",
+    "<": ">=",
+    "<=": ">",
+    ">": "<=",
+    ">=": "<",
+}
+
+_FLIP_CMP: dict[str, str] = {
+    "==": "==",
+    "!=": "!=",
+    "<": ">",
+    "<=": ">=",
+    ">": "<",
+    ">=": "<=",
+}
+
+
+def _make_lit(val: Any) -> tuple:
+    """Create a type-tagged literal tuple so bool True never collides with int 1."""
+    if val is None:
+        return ("lit", "null", None)
+    if isinstance(val, bool):
+        return ("lit", "bool", val)
+    if isinstance(val, int):
+        return ("lit", "int", val)
+    if isinstance(val, float):
+        if val.is_integer():
+            return ("lit", "int", int(val))
+        return ("lit", "float", val)
+    return ("lit", "str", str(val))
+
+
+def _is_lit(node: Any) -> bool:
+    return isinstance(node, tuple) and len(node) == 3 and node[0] == "lit"
+
+
+def _is_numeric_lit(node: Any) -> bool:
+    return _is_lit(node) and node[1] in ("int", "float")
+
+
+def _is_var(node: Any) -> bool:
+    return isinstance(node, tuple) and len(node) == 2 and node[0] == "var"
+
+
+def _canonicalize_raw(node: Any) -> tuple:
+    """Lower adapter tuple variations into a uniform internal tuple AST."""
+    if isinstance(node, str):
+        return ("var", node)
+    if node is None or isinstance(node, (bool, int, float)):
+        return _make_lit(node)
+    if not isinstance(node, tuple) or len(node) == 0:
+        return ("opaque", repr(node))
+
+    tag = node[0]
+    if tag in ("var", "name", "id") and len(node) == 2:
+        return ("var", str(node[1]))
+
+    if tag == "attr" and len(node) == 3:
+        return ("attr", _canonicalize_raw(node[1]), str(node[2]))
+
+    if tag in ("lit", "const", "num", "str", "bool"):
+        if len(node) == 3 and tag == "lit" and node[1] in ("null", "bool", "int", "float", "str"):
+            return node
+        if len(node) == 2:
+            return _make_lit(node[1])
+        return _make_lit(None)
+
+    if tag in ("null", "none"):
+        return ("lit", "null", None)
+
+    if tag == "not" and len(node) == 2:
+        return ("not", _canonicalize_raw(node[1]))
+
+    if tag in ("and", "or"):
+        return (tag, *(_canonicalize_raw(child) for child in node[1:]))
+
+    if tag in ("cmp", "compare") and len(node) == 4:
+        return ("cmp", str(node[1]), _canonicalize_raw(node[2]), _canonicalize_raw(node[3]))
+
+    if tag in COMPARE_OPS and len(node) == 3:
+        return ("cmp", str(tag), _canonicalize_raw(node[1]), _canonicalize_raw(node[2]))
+
+    if tag == "call" and len(node) >= 2:
+        fn = node[1]
+        norm_fn: Any = str(fn) if isinstance(fn, str) else _canonicalize_raw(fn)
+        norm_args = tuple(_canonicalize_raw(a) for a in node[2:])
+        return ("call", norm_fn, *norm_args)
+
+    return (tag, *(c if isinstance(c, str) else _canonicalize_raw(c) for c in node[1:]))
+
+
+def _fold_bool_literals(node: tuple) -> tuple:
+    tag = node[0]
+    if tag in ("var", "lit", "opaque"):
+        return node
+    if tag == "attr":
+        return ("attr", _fold_bool_literals(node[1]), node[2])
+    if tag == "call":
+        fn = node[1] if isinstance(node[1], str) else _fold_bool_literals(node[1])
+        return ("call", fn, *(_fold_bool_literals(a) for a in node[2:]))
+    if tag == "not":
+        inner = _fold_bool_literals(node[1])
+        if _is_lit(inner) and inner[1] == "bool":
+            return _make_lit(not inner[2])
+        return ("not", inner)
+    if tag in ("and", "or"):
+        return (tag, *(_fold_bool_literals(c) for c in node[1:]))
+    if tag == "cmp":
+        op, left, right = node[1], _fold_bool_literals(node[2]), _fold_bool_literals(node[3])
+        if op in ("==", "!="):
+            if _is_lit(right) and right[1] == "bool":
+                positive = (op == "==") == bool(right[2])
+                return left if positive else ("not", left)
+            if _is_lit(left) and left[1] == "bool":
+                positive = (op == "==") == bool(left[2])
+                return right if positive else ("not", right)
+        return ("cmp", op, left, right)
+    return node
+
+
+def _var_blind_key(node: Any) -> str:
+    if isinstance(node, str):
+        return node
+    if not isinstance(node, tuple) or not node:
+        return repr(node)
+    tag = node[0]
+    if tag == "var":
+        return "*"
+    if tag == "attr":
+        return f"{_var_blind_key(node[1])}.{node[2]}"
+    if tag == "lit":
+        return f"lit:{node[1]}:{node[2]!r}"
+    if tag == "not":
+        return f"!({_var_blind_key(node[1])})"
+    if tag in ("and", "or"):
+        parts = sorted(_var_blind_key(c) for c in node[1:])
+        return f"{tag}({','.join(parts)})"
+    if tag == "cmp":
+        return f"cmp({node[1]},{_var_blind_key(node[2])},{_var_blind_key(node[3])})"
+    if tag == "call":
+        fn = node[1] if isinstance(node[1], str) else _var_blind_key(node[1])
+        args = ",".join(_var_blind_key(a) for a in node[2:])
+        return f"call({fn},{args})"
+    return f"{tag}({','.join(_var_blind_key(c) for c in node[1:])})"
+
+
+def _orient_comparisons(node: tuple) -> tuple:
+    tag = node[0]
+    if tag in ("var", "lit", "opaque"):
+        return node
+    if tag == "attr":
+        return ("attr", _orient_comparisons(node[1]), node[2])
+    if tag == "call":
+        fn = node[1] if isinstance(node[1], str) else _orient_comparisons(node[1])
+        return ("call", fn, *(_orient_comparisons(a) for a in node[2:]))
+    if tag == "not":
+        return ("not", _orient_comparisons(node[1]))
+    if tag in ("and", "or"):
+        return (tag, *(_orient_comparisons(c) for c in node[1:]))
+    if tag == "cmp":
+        op, left, right = node[1], _orient_comparisons(node[2]), _orient_comparisons(node[3])
+        if _is_lit(left) and not _is_lit(right):
+            return ("cmp", _FLIP_CMP[op], right, left)
+        if not _is_lit(left) and not _is_lit(right):
+            if _var_blind_key(left) > _var_blind_key(right):
+                return ("cmp", _FLIP_CMP[op], right, left)
+        return ("cmp", op, left, right)
+    return node
+
+
+def _to_nnf(node: tuple, negated: bool = False) -> tuple:
+    """Negation Normal Form: De Morgan, double negation, and comparison negation."""
+    tag = node[0]
+    if tag == "not":
+        return _to_nnf(node[1], not negated)
+    if tag in ("and", "or"):
+        new_op = ("or" if tag == "and" else "and") if negated else tag
+        return (new_op, *(_to_nnf(c, negated) for c in node[1:]))
+    if tag == "cmp":
+        if negated and node[1] in _NEGATE_CMP:
+            return ("cmp", _NEGATE_CMP[node[1]], node[2], node[3])
+        return node
+    if _is_lit(node) and node[1] == "bool":
+        return _make_lit(not node[2]) if negated else node
+    return ("not", node) if negated else node
+
+
+def _negate_atomic(node: tuple) -> tuple:
+    """Quick syntactic negation of an already-NNF node for complement checking."""
+    if node[0] == "not":
+        return node[1]
+    if node[0] == "cmp" and node[1] in _NEGATE_CMP:
+        return ("cmp", _NEGATE_CMP[node[1]], node[2], node[3])
+    return ("not", node)
+
+
+def _cmp_implies(stronger: tuple, weaker: tuple) -> bool:
+    """Return True if numeric comparison `stronger` mathematically implies `weaker`."""
+    if stronger[0] != "cmp" or weaker[0] != "cmp":
+        return False
+    if stronger[2] != weaker[2]:
+        return False
+    if not (_is_numeric_lit(stronger[3]) and _is_numeric_lit(weaker[3])):
+        return False
+    op1, v1 = stronger[1], float(stronger[3][2])
+    op2, v2 = weaker[1], float(weaker[3][2])
+    # Lower bounds: x > v1 or x >= v1
+    if op1 == ">=" and op2 == ">=":
+        return v1 >= v2
+    if op1 == ">=" and op2 == ">":
+        return v1 > v2
+    if op1 == ">" and op2 in (">", ">="):
+        return v1 >= v2
+    # Upper bounds: x < v1 or x <= v1
+    if op1 == "<=" and op2 == "<=":
+        return v1 <= v2
+    if op1 == "<=" and op2 == "<":
+        return v1 < v2
+    if op1 == "<" and op2 in ("<", "<="):
+        return v1 <= v2
+    # Equality implies any satisfied bound
+    if op1 == "==":
+        if op2 == ">":
+            return v1 > v2
+        if op2 == ">=":
+            return v1 >= v2
+        if op2 == "<":
+            return v1 < v2
+        if op2 == "<=":
+            return v1 <= v2
+        if op2 == "!=":
+            return v1 != v2
+    return False
+
+
+def _subsume_numeric_bounds(conjuncts: list[tuple]) -> list[tuple]:
+    """Drop redundant looser numeric bounds inside `and` (e.g. `x > 0 && x >= 10` -> `x >= 10`)."""
+    kept: list[tuple] = []
+    for idx, term in enumerate(conjuncts):
+        if term[0] == "cmp" and _is_numeric_lit(term[3]):
+            if any(
+                j != idx and other != term and _cmp_implies(other, term)
+                for j, other in enumerate(conjuncts)
+            ):
+                continue
+        kept.append(term)
+    return kept
+
+
+def _simplify_boolean(node: tuple) -> tuple:
+    """Flatten, deduplicate, apply complement/absorption laws, factor common conjuncts,
+    and subsume redundant numeric bounds."""
+    tag = node[0]
+    if tag == "not":
+        inner = _simplify_boolean(node[1])
+        if inner[0] == "not":
+            return inner[1]
+        return ("not", inner)
+    if tag not in ("and", "or"):
+        return node
+
+    flat: list[tuple] = []
+    for raw_child in node[1:]:
+        child = _simplify_boolean(raw_child)
+        if child[0] == tag:
+            flat.extend(child[1:])
+        else:
+            flat.append(child)
+
+    identity = True if tag == "and" else False
+    absorber = not identity
+
+    deduped: list[tuple] = []
+    seen: set[tuple] = set()
+    for item in flat:
+        if _is_lit(item) and item[1] == "bool":
+            if bool(item[2]) == absorber:
+                return _make_lit(absorber)
+            continue
+        if item not in seen:
+            seen.add(item)
+            deduped.append(item)
+
+    if not deduped:
+        return _make_lit(identity)
+    if len(deduped) == 1:
+        return deduped[0]
+
+    # Complement law: `a && !a -> false`, `a || !a -> true`
+    term_set = set(deduped)
+    for item in deduped:
+        if _negate_atomic(item) in term_set:
+            return _make_lit(absorber)
+
+    # Absorption law: `a && (a || b) -> a`, `a || (a && b) -> a`
+    dual = "or" if tag == "and" else "and"
+    absorbed: list[tuple] = []
+    for item in deduped:
+        if item[0] == dual and any(sub in term_set for sub in item[1:]):
+            continue
+        absorbed.append(item)
+    deduped = absorbed
+    if len(deduped) == 1:
+        return deduped[0]
+
+    # Numeric bound subsumption inside `and`
+    if tag == "and":
+        deduped = _subsume_numeric_bounds(deduped)
+        if len(deduped) == 1:
+            return deduped[0]
+
+    # Distributive factoring inside `or`: `(a && b) || (a && c) -> a && (b || c)`
+    if tag == "or" and len(deduped) >= 2:
+        branch_sets: list[set[tuple]] = [
+            set(item[1:]) if item[0] == "and" else {item} for item in deduped
+        ]
+        common = set.intersection(*branch_sets)
+        if common:
+            common_list = sorted(common, key=render_tree)
+            rem_branches: list[tuple] = []
+            for bset in branch_sets:
+                rem = sorted(bset - common, key=render_tree)
+                if not rem:
+                    # `a || (a && b) -> a`
+                    return _simplify_boolean(("and", *common_list))
+                rem_branches.append(rem[0] if len(rem) == 1 else ("and", *rem))
+            factored_or = _simplify_boolean(("or", *rem_branches))
+            return _simplify_boolean(("and", *common_list, factored_or))
+
+    return (tag, *deduped)
+
+
+def _existence_target(term: tuple) -> tuple | None:
+    """If `term` is an existence guard (`x` or `x != null`), return target `x`."""
+    if term[0] in ("var", "attr"):
+        return term
+    if term[0] == "cmp" and term[1] == "!=":
+        if _is_lit(term[3]) and term[3][1] == "null" and term[2][0] in ("var", "attr"):
+            return term[2]
+    return None
+
+
+def _accesses_member_of(node: tuple, target: tuple) -> bool:
+    tag = node[0]
+    if tag == "attr":
+        if node[1] == target:
+            return True
+        return _accesses_member_of(node[1], target)
+    if tag == "call":
+        fn = node[1]
+        if isinstance(fn, tuple) and _accesses_member_of(fn, target):
+            return True
+        return any(_accesses_member_of(a, target) for a in node[2:])
+    if tag == "not":
+        return _accesses_member_of(node[1], target)
+    if tag in ("and", "or"):
+        return any(_accesses_member_of(c, target) for c in node[1:])
+    if tag == "cmp":
+        return _accesses_member_of(node[2], target) or _accesses_member_of(node[3], target)
+    return False
+
+
+def _drop_existence_checks(node: tuple) -> tuple:
+    """Drop `x` / `x != null` inside an `and` when another conjunct accesses `x.attr`."""
+    tag = node[0]
+    if tag == "not":
+        return ("not", _drop_existence_checks(node[1]))
+    if tag in ("and", "or"):
+        children = [_drop_existence_checks(c) for c in node[1:]]
+        if tag == "and":
+            kept: list[tuple] = []
+            for idx, term in enumerate(children):
+                target = _existence_target(term)
+                if target is not None and any(
+                    _accesses_member_of(other, target)
+                    for j, other in enumerate(children)
+                    if j != idx
+                ):
+                    continue
+                kept.append(term)
+            if not kept:
+                return children[0]
+            if len(kept) == 1:
+                return kept[0]
+            return ("and", *kept)
+        return (tag, *children)
+    return node
+
+
+def render_tree(node: tuple, *, human: bool = False) -> str:
+    """Render a normalized tuple tree into a deterministic string."""
+    tag = node[0]
+    if tag == "var":
+        return str(node[1])
+    if tag == "attr":
+        base = render_tree(node[1], human=human)
+        if human and _is_var(node[1]) and str(node[1][1]).startswith("$"):
+            return str(node[2])
+        return f"{base}.{node[2]}"
+    if tag == "lit":
+        vtype, val = node[1], node[2]
+        if vtype == "null":
+            return "null"
+        if vtype == "bool":
+            return "true" if val else "false"
+        if vtype == "str":
+            return repr(val)
+        return str(val)
+    if tag == "not":
+        inner = render_tree(node[1], human=human)
+        if node[1][0] in ("and", "or"):
+            return f"!({inner})"
+        return f"!{inner}"
+    if tag in ("and", "or"):
+        sep = " && " if tag == "and" else " || "
+        parts: list[str] = []
+        for child in node[1:]:
+            s = render_tree(child, human=human)
+            if child[0] in ("and", "or") and child[0] != tag:
+                s = f"({s})"
+            parts.append(s)
+        return sep.join(parts)
+    if tag == "cmp":
+        return f"{render_tree(node[2], human=human)} {node[1]} {render_tree(node[3], human=human)}"
+    if tag == "call":
+        fn = node[1] if isinstance(node[1], str) else render_tree(node[1], human=human)
+        args = ", ".join(render_tree(a, human=human) for a in node[2:])
+        return f"{fn}({args})"
+    return f"{tag}({', '.join(str(c) if not isinstance(c, tuple) else render_tree(c, human=human) for c in node[1:])})"
+
+
+def _collect_vars(node: tuple, out: set[str]) -> None:
+    tag = node[0]
+    if tag == "var":
+        out.add(str(node[1]))
+    elif tag == "attr":
+        _collect_vars(node[1], out)
+    elif tag == "call":
+        if isinstance(node[1], tuple):
+            _collect_vars(node[1], out)
+        for a in node[2:]:
+            _collect_vars(a, out)
+    elif tag == "not":
+        _collect_vars(node[1], out)
+    elif tag in ("and", "or"):
+        for c in node[1:]:
+            _collect_vars(c, out)
+    elif tag == "cmp":
+        _collect_vars(node[2], out)
+        _collect_vars(node[3], out)
+
+
+def _var_contexts(node: tuple, target: str, path: str, acc: list[str]) -> None:
+    tag = node[0]
+    if tag == "var":
+        if node[1] == target:
+            acc.append(path or "root")
+    elif tag == "attr":
+        _var_contexts(node[1], target, f"{path}.attr({node[2]})", acc)
+    elif tag == "call":
+        fn_key = node[1] if isinstance(node[1], str) else _var_blind_key(node[1])
+        if isinstance(node[1], tuple):
+            _var_contexts(node[1], target, f"{path}.callee", acc)
+        for idx, a in enumerate(node[2:]):
+            _var_contexts(a, target, f"{path}.arg({fn_key},{idx})", acc)
+    elif tag == "not":
+        _var_contexts(node[1], target, f"{path}.not", acc)
+    elif tag in ("and", "or"):
+        for c in node[1:]:
+            _var_contexts(c, target, f"{path}.{tag}", acc)
+    elif tag == "cmp":
+        _var_contexts(node[2], target, f"{path}.cmpL({node[1]},{_var_blind_key(node[3])})", acc)
+        _var_contexts(node[3], target, f"{path}.cmpR({node[1]},{_var_blind_key(node[2])})", acc)
+
+
+def _rename_and_sort(node: tuple, mapping: dict[str, str]) -> tuple:
+    tag = node[0]
+    if tag == "var":
+        return ("var", mapping.get(node[1], node[1]))
+    if tag == "attr":
+        return ("attr", _rename_and_sort(node[1], mapping), node[2])
+    if tag == "call":
+        fn = node[1] if isinstance(node[1], str) else _rename_and_sort(node[1], mapping)
+        return ("call", fn, *(_rename_and_sort(a, mapping) for a in node[2:]))
+    if tag == "not":
+        return ("not", _rename_and_sort(node[1], mapping))
+    if tag == "cmp":
+        op = node[1]
+        left = _rename_and_sort(node[2], mapping)
+        right = _rename_and_sort(node[3], mapping)
+        if not _is_lit(left) and not _is_lit(right):
+            if render_tree(left) > render_tree(right):
+                return ("cmp", _FLIP_CMP[op], right, left)
+        return ("cmp", op, left, right)
+    if tag in ("and", "or"):
+        children = [_rename_and_sort(c, mapping) for c in node[1:]]
+        children.sort(key=render_tree)
+        return (tag, *children)
+    return node
+
+
+def _canonicalize_vars_and_sort(node: tuple) -> tuple:
+    """Order-independent canonical alpha-renaming ($0, $1, ...) and operand sorting."""
+    found: set[str] = set()
+    _collect_vars(node, found)
+    if not found:
+        return _rename_and_sort(node, {})
+
+    if len(found) == 1:
+        only = next(iter(found))
+        return _rename_and_sort(node, {only: "$0"})
+
+    sig_groups: dict[tuple[str, ...], list[str]] = {}
+    for var_name in sorted(found):
+        ctx: list[str] = []
+        _var_contexts(node, var_name, "", ctx)
+        sig = tuple(sorted(ctx))
+        sig_groups.setdefault(sig, []).append(var_name)
+
+    ordered_groups = [sig_groups[sig] for sig in sorted(sig_groups)]
+
+    if all(len(g) == 1 for g in ordered_groups):
+        mapping = {g[0]: f"${idx}" for idx, g in enumerate(ordered_groups)}
+        return _rename_and_sort(node, mapping)
+
+    if len(found) <= 4:
+        best_tree: tuple | None = None
+        best_str: str | None = None
+
+        def _search(group_idx: int, slot: int, current_map: dict[str, str]) -> None:
+            nonlocal best_tree, best_str
+            if group_idx == len(ordered_groups):
+                cand = _rename_and_sort(node, current_map)
+                cand_str = render_tree(cand)
+                if best_str is None or cand_str < best_str:
+                    best_str = cand_str
+                    best_tree = cand
+                return
+            grp = ordered_groups[group_idx]
+            for perm in permutations(grp):
+                next_map = dict(current_map)
+                for offset, var_name in enumerate(perm):
+                    next_map[var_name] = f"${slot + offset}"
+                _search(group_idx + 1, slot + len(grp), next_map)
+
+        _search(0, 0, {})
+        assert best_tree is not None
+        return best_tree
+
+    mapping: dict[str, str] = {}
+    slot = 0
+    for grp in ordered_groups:
+        for var_name in sorted(grp):
+            mapping[var_name] = f"${slot}"
+            slot += 1
+    return _rename_and_sort(node, mapping)
+
+
+def count_terms(node: tuple) -> int:
+    """Count atomic condition terms in a normalized tree (applied last, Plan L141)."""
+    if not node:
+        return 0
+    tag = node[0]
+    if tag in ("and", "or"):
+        return sum(count_terms(c) for c in node[1:])
+    if tag == "not" and isinstance(node[1], tuple) and node[1][0] in ("and", "or"):
+        return count_terms(node[1])
+    return 1
+
+
+def normalize_tree(tree: tuple, *, form: str = "accept") -> tuple:
+    """Normalize a raw condition tuple tree into canonical algebraic NNF form."""
+    if not tree:
+        return ()
+    node = _canonicalize_raw(tree)
+    if form == "reject":
+        node = ("not", node)
+    node = _fold_bool_literals(node)
+    node = _orient_comparisons(node)
+    node = _to_nnf(node, negated=False)
+    node = _simplify_boolean(node)
+    node = _drop_existence_checks(node)
+    node = _simplify_boolean(node)
+    node = _canonicalize_vars_and_sort(node)
+    return node
 
 
 def normalize(fragment: Fragment) -> tuple:
     """Canonical form: placeholders for local names, sorted operands. Stage 1 (A1)."""
-    return fragment.tree
+    return normalize_tree(fragment.tree, form=fragment.form)
