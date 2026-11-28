@@ -48,5 +48,10 @@ def to_sarif(report: Report) -> str:
                 {"level": "error", "message": {"text": f"cannot read: {p}"}} for p in report.unreadable],
         }],
     }
+    if report.coverage:
+        run["properties"] = {"coverage": report.coverage}
+    run["invocations"][0]["toolExecutionNotifications"].extend(
+        {"level": "note", "message": {"text": message}} for message in report.analysis_notes
+    )
     doc = {"$schema": "https://json.schemastore.org/sarif-2.1.0.json", "version": "2.1.0", "runs": [run]}
     return json.dumps(doc, sort_keys=True, indent=2, ensure_ascii=False) + "\n"

@@ -1,5 +1,5 @@
 import hashlib
-from collections import Counter
+from collections import Counter, defaultdict
 from dataclasses import replace
 from pathlib import Path
 
@@ -7,7 +7,7 @@ from . import __version__, adapters, changes, detect, hints, risk
 from .cache import Cache
 from .config import Config
 from .model import Finding, Fragment, Report
-from .normalize import normalize, render_tree
+from .normalize import count_terms, has_domain_anchor, normalize, render_tree
 from .parsing import EXTENSIONS, has_syntax_error, parse
 from .source import OnError, discover, project_dir, select
 
@@ -30,7 +30,9 @@ def run(
         unreadable.append(rel)
         on_unreadable(rel, exc)
 
+    notes: list[str] = []
     files = 0
+    files_read = 0
     for rel, path in discover(root, config.include, config.exclude, cannot_read):
         files += 1
         try:
@@ -38,21 +40,27 @@ def run(
         except OSError as exc:
             cannot_read(rel, exc)
             continue
+        files_read += 1
         content = hashlib.sha256(source)
         digest.update(rel.encode() + b"\0" + content.digest())
         cached = cache.get(rel, content.hexdigest()) if cache else None
-        found, error = cached or _extract(EXTENSIONS[path.suffix], rel, source)
+        found, error, limitations = cached or _extract(EXTENSIONS[path.suffix], rel, source)
+        notes.extend(limitations)
         if cache:
-            cache.put(rel, content.hexdigest(), found, error)
+            cache.put(rel, content.hexdigest(), found, error, limitations)
         fragments += found
         if error:
             skipped.append(rel)
     if not files and not unreadable:  # nothing was checked, so this must not look like a pass
         raise ValueError(f"no Python or JavaScript files found in {root}")
-    findings = detect.detect(fragments, config.min_terms, ignored_ids=frozenset(config.ignore))
+    base_rules = _base_fragments(root, config, commit, unreadable) if commit else []
+    prior = _previous_forms(base_rules, fragments, config.min_terms) if base_rules else {}
+    coverage = {"files_read": files_read, "extracted": len(fragments), "eligible": 0}
+    findings = detect.detect(fragments, config.min_terms, ignored_ids=frozenset(config.ignore),
+                             previous=prior, coverage=coverage, notes=notes)
     if commit:
         changed = changes.changed_lines(folder, commit, skip=unreadable)
-        findings = _against_base(findings, changed, _base_fragments(root, config, commit, unreadable))
+        findings = _against_base(findings, changed, base_rules)
     return Report(
         tool_version=__version__,
         config_hash=config.digest(),
@@ -62,12 +70,16 @@ def run(
         skipped=skipped,
         unreadable=sorted(unreadable),
         base=commit,
+        analysis_notes=sorted(set(notes)),
+        coverage=coverage,
     )
 
 
-def _extract(language: str, file: str, source: bytes) -> tuple[list[Fragment], bool]:
+def _extract(language: str, file: str, source: bytes) -> tuple[list[Fragment], bool, list[str]]:
     tree = parse(language, source)
-    return adapters.extract(language, file, tree, source), has_syntax_error(language, tree)
+    notes: list[str] = []
+    found = adapters.extract(language, file, tree, source, notes=notes)
+    return found, has_syntax_error(language, tree), notes
 
 
 def _base_fragments(root: Path, config: Config, commit: str, unreadable: list[str]) -> list[Fragment]:
@@ -81,6 +93,43 @@ def _base_fragments(root: Path, config: Config, commit: str, unreadable: list[st
 
     files = changes.files_at(project_dir(root), commit, scanned)
     return [f for rel, source in files for f in _extract(EXTENSIONS[Path(rel).suffix], rel, source)[0]]
+
+
+def _previous_forms(base: list[Fragment], current: list[Fragment], min_terms: int) -> dict[Fragment, str]:
+    """Follow unambiguous sites across revisions, including when line numbers moved."""
+    def sites(fragments):
+        grouped = defaultdict(list)
+        for f in fragments:
+            if f.symbol:
+                grouped[(f.language, f.loc.file, f.symbol, f.decision)].append(f)
+        return grouped
+
+    before, after = sites(base), sites(current)
+    prior = {}
+    for site in sorted(before.keys() & after.keys()):
+        old = before[site]
+        new = after[site]
+        if len(old) != len(new):
+            continue
+        old_by_form, new_by_form = defaultdict(list), defaultdict(list)
+        for f in old:
+            old_by_form[_form(f)].append(f)
+        for f in new:
+            new_by_form[_form(f)].append(f)
+        matches = []
+        for key in sorted(old_by_form.keys() & new_by_form.keys()):
+            if len(old_by_form[key]) == len(new_by_form[key]):
+                # All these occurrences had the same form. Their internal order is immaterial.
+                matches.extend(zip(old_by_form.pop(key), new_by_form.pop(key)))
+        remaining_old = [f for group in old_by_form.values() for f in group]
+        remaining_new = [f for group in new_by_form.values() for f in group]
+        if len(remaining_old) == len(remaining_new) == 1:
+            matches.append((remaining_old[0], remaining_new[0]))
+        for original, current_site in matches:
+            tree = normalize(original)
+            if count_terms(tree) >= min_terms and has_domain_anchor(tree):
+                prior[current_site] = render_tree(tree)
+    return prior
 
 
 def _within(path: str, skipped: str) -> bool:

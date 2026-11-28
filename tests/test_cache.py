@@ -14,7 +14,7 @@ TREE = ("and", ("attr", "$0", "ready"), ("cmp", ">", ("attr", "$0", "n"), ("lit"
 def parsed(monkeypatch) -> list[str]:
     files: list[str] = []
 
-    def extract(language, file, tree, source):
+    def extract(language, file, tree, source, **kwargs):
         files.append(file)
         loc = Location(file, 1, 1)
         return [Fragment(language, loc, (0, 3), "f", "accept", TREE, (("$0", "o"),), source.decode())]

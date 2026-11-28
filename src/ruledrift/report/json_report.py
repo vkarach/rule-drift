@@ -4,9 +4,22 @@ from dataclasses import asdict
 from ..model import Experiment, Finding, Fragment, Location, PathResult, Report
 
 
+def report_dict(report: Report) -> dict:
+    """Keep optional evidence fields absent in legacy report shapes."""
+    data = asdict(report)
+    if not report.coverage:
+        del data["coverage"]
+    if not report.analysis_notes:
+        del data["analysis_notes"]
+    for finding in data["findings"]:
+        for location in finding["locations"]:
+            if not location["decision"]:
+                del location["decision"]
+    return data
+
+
 def to_json(report: Report) -> str:
-    """Byte-stable: sorted keys, no timestamps."""
-    return json.dumps(asdict(report), sort_keys=True, indent=2, ensure_ascii=False) + "\n"
+    return json.dumps(report_dict(report), sort_keys=True, indent=2, ensure_ascii=False) + "\n"
 
 
 def _tuples(value):

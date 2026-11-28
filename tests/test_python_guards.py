@@ -99,5 +99,6 @@ def test_guards_are_not_merged_across_blocks_or_with_an_else_branch():
     fragments = extract("rules.py", parse("python", source), source)
 
     assert [(fragment.text, fragment.form) for fragment in fragments] == [
-        ("order.a", "reject"), ("order.b", "reject"), ("order.d", "reject"), ("order.f", "accept"),
+        ("order.a", "reject"), ("order.b", "reject"), ("order.c", "reject"), ("order.d", "reject"),
+        ("order.e", "accept"), ("order.f", "accept"),
     ]

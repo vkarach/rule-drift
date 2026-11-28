@@ -23,17 +23,17 @@ class Cache:
         self._stored = self._read()
         self._current: dict[str, dict] = {}
 
-    def get(self, file: str, digest: str) -> tuple[list[Fragment], bool] | None:
+    def get(self, file: str, digest: str) -> tuple[list[Fragment], bool, list[str]] | None:
         entry = self._stored.get(file)
         intact = isinstance(entry, dict) and entry.get("checksum") == _checksum(entry)
         if not intact or entry["sha256"] != digest:
             self.parsed += 1
             return None
         self.reused += 1
-        return [_fragment(data) for data in entry["fragments"]], entry["error"]
+        return [_fragment(data) for data in entry["fragments"]], entry["error"], entry["notes"]
 
-    def put(self, file: str, digest: str, fragments: list[Fragment], error: bool) -> None:
-        entry = {"sha256": digest, "error": error, "fragments": [asdict(f) for f in fragments]}
+    def put(self, file: str, digest: str, fragments: list[Fragment], error: bool, notes: list[str]) -> None:
+        entry = {"sha256": digest, "error": error, "notes": notes, "fragments": [asdict(f) for f in fragments]}
         self._current[file] = {**entry, "checksum": _checksum(entry)}
 
     def save(self) -> None:

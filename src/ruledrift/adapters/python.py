@@ -1,5 +1,5 @@
 from ast import literal_eval
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator, Sequence
 from math import isfinite
 from typing import Literal
 
@@ -25,70 +25,217 @@ _TARGET_PATTERNS = {
 }
 
 
-def extract(file: str, tree: Tree, source: bytes) -> list[Fragment]:
-    """Extract Python return, lambda, and reject guard conditions in source order."""
+type _Form = Literal["accept", "reject"]
+type _Predicate = tuple[Sequence[Node], _Form, str]
+type _Note = Callable[[Node, str], None]
+
+
+def extract(file: str, tree: Tree, source: bytes, notes: list[str] | None = None) -> list[Fragment]:
+    """Collect predicate sites in source order, retaining branch context and patch spans."""
     fragments: list[Fragment] = []
     locals_by_scope: dict[Node, set[str]] = {}
     grouped_guards: set[Node] = set()
-    for node in _walk(tree.root_node):
-        form: Literal["accept", "reject"] = "accept"
-        context = []
-        if node.type in {"return_statement", "if_statement"}:
-            if node in grouped_guards:
-                grouped_guards.remove(node)
-                continue
-            scope = _enclosing_function(node)
-            if scope is None:
-                continue
-            symbol = _text(scope.child_by_field_name("name"), source)
-            if node.type == "if_statement":
-                context = if_context(node, scope)
-                if context is None:
-                    continue
-                group = guard_group(node, source, grouped_guards, _guard)
-                if group is None:
-                    continue
-                expressions, outcome = group
-                form = "accept" if outcome == "true" else "reject"
-            else:
-                expressions = _accept_condition(_return_value(node))
-        elif node.type == "lambda":
-            scope = node
-            expressions = _accept_condition(node.child_by_field_name("body"))
-            symbol = _lambda_symbol(node, source)
-        else:
-            continue
 
-        if not expressions:
+    def note(node: Node, reason: str) -> None:
+        if notes is not None:
+            notes.append(f"{file}:{node.start_point.row + 1}: {reason}")
+
+    for node in _walk(tree.root_node):
+        if node.type in {"match_statement", "while_statement"}:
+            note(node, f"{node.type.split('_')[0]} control flow")
+        if node.type not in {"return_statement", "if_statement", "elif_clause", "lambda", "if_clause"}:
             continue
-        if scope not in locals_by_scope:
-            locals_by_scope[scope] = _local_names(scope, source, locals_by_scope)
-        bindings: dict[str, str] = {}
-        outer = [
-            _condition_tree(condition, source, locals_by_scope[scope], bindings)
-            for condition, _ in context
-        ]
-        terms = [_condition_tree(expression, source, locals_by_scope[scope], bindings) for expression in expressions]
-        condition = terms[0] if len(terms) == 1 else ("or", *terms)
-        if outer:
-            condition = ("and", *(term if positive else ("not", term) for term, (_, positive) in zip(outer, context)), condition)
-        if isinstance(condition, str):
-            condition = ("name", condition)
-        first, last = expressions[0], expressions[-1]
-        start = context[0][0] if context else first
-        fragments.append(
-            Fragment(
-                language="python",
-                loc=Location(file, start.start_point.row + 1, last.end_point.row + 1),
-                span=(last.start_byte, last.end_byte),
-                symbol=symbol,
-                form=form,
-                tree=condition,
-                bindings=tuple((placeholder, name) for name, placeholder in bindings.items()),
-                text=" or ".join(_text(expression, source) for expression in expressions),
-            )
-        )
+        if node in grouped_guards or node.has_error:
+            continue
+        scope = node if node.type == "lambda" else _enclosing_function(node)
+        if scope is None:
+            continue
+        symbol = _lambda_symbol(scope, source) if scope.type == "lambda" else _text(scope.child_by_field_name("name"), source)
+        context = [] if node == scope else if_context(node, scope)
+        if context is None:
+            continue
+        local_names = _local_names(scope, source, locals_by_scope)
+        if node.type in {"if_statement", "elif_clause"}:
+            predicates = _branch_predicates(node, source, grouped_guards, note)
+        elif node.type == "if_clause":
+            clauses = node.parent.named_children
+            loops = [c for c in clauses if c.type == "for_in_clause"]
+            filters = [c for c in clauses if c.type == "if_clause"]
+            if node != filters[-1]:
+                continue
+            if node.parent.has_error:
+                note(node, "incomplete comprehension")
+                continue
+            if len(loops) != 1:
+                note(node, "nested comprehension")
+                continue
+            targets = set(_bound_names(loops[0].child_by_field_name("left"), source))
+            if any(_text(n, source) in targets for outer, _ in context
+                   for n in _walk(outer) if n.type == "identifier"):
+                note(node, "comprehension target shadows a branch variable")
+                continue
+            local_names = local_names | targets
+            context = [*context, *((_return_value(c), True) for c in filters[:-1])]
+            predicates = [([_return_value(node)], "accept", "filter")]
+        else:
+            predicates = _value_predicates(node, source, local_names, note)
+            if predicates and node.type == "return_statement":
+                # Contiguous terminating guards establish a straight-line path to this return.
+                preceding = []
+                sibling = node.prev_named_sibling
+                while sibling is not None:
+                    if not sibling.is_extra:
+                        guard = _guard(sibling, source)
+                        if guard is None:
+                            break
+                        preceding.append((guard[0], False))
+                    sibling = sibling.prev_named_sibling
+                context = [*context, *reversed(preceding)]
+        for expressions, form, decision in predicates:
+            if node.type == "if_statement" and len(expressions) == 1 and expressions[0].type == "identifier":
+                definition = _adjacent_definition(node, expressions[0], source)
+                if definition is not None and _accept_condition(definition):
+                    expressions = [definition]
+                elif _text(expressions[0], source) in local_names:
+                    note(node, "branch variable treated symbolically")
+            fragments.append(_fragment(file, source, symbol, local_names, context, expressions,
+                                       form, decision, node.start_point.row + 1))
     return fragments
+
+
+def _branch_predicates(node: Node, source: bytes, grouped_guards: set[Node], note: _Note) -> list[_Predicate]:
+    group = guard_group(node, source, grouped_guards, _guard)
+    if group is not None:
+        expressions, outcome = group
+        return [(expressions, "accept" if outcome == "true" else "reject", "")]
+
+    condition = node.child_by_field_name("condition")
+    statements = _statements(node.child_by_field_name("consequence"))
+    if statements and all(s.type == "expression_statement" for s in statements[:-1]):
+        last = statements[-1]
+        if last.type == "raise_statement":
+            return [([condition], "reject", "")]
+        if last.type == "return_statement":
+            value = _return_value(last)
+            if value is None or _unwrap(value).type in {"false", "none"}:
+                return [([condition], "reject", "")]
+            if _unwrap(value).type == "true":
+                return [([condition], "accept", "")]
+    for statement in statements:
+        if statement.type == "expression_statement":
+            expr = _return_value(statement)
+            decision = "branch"
+            if expr is not None and expr.type == "call":
+                callee = expr.child_by_field_name("function")
+                member = callee.child_by_field_name("attribute")
+                decision = "call " + _text(member or callee, source)
+            return [([condition], "accept", decision)]
+        if statement.type in {"break_statement", "continue_statement"}:
+            note(node, "only the current iteration is modeled")
+            return [([condition], "accept", statement.type.removesuffix("_statement"))]
+        if statement.type in {"raise_statement", "return_statement"}:
+            value = _return_value(statement)
+            if value and _unwrap(value).type in _LITERALS:
+                return [([condition], "accept", "return " + _text(value, source))]
+            if value and _unwrap(value).type in {"list", "tuple", "set", "dictionary"}:
+                # A returned constant container is also an observable branch outcome.
+                if not any(n.type in _CONDITIONS for n in _walk(value)):
+                    return [([condition], "accept", "return " + _unwrap(value).type)]
+            break
+    # Nested guards and returned expressions carry the enclosing condition themselves.
+    if statements and all(s.type == "pass_statement" for s in statements):
+        alternatives = node.children_by_field_name("alternative")
+        if len(alternatives) == 1 and alternatives[0].type == "else_clause":
+            body = alternatives[0].child_by_field_name("body")
+            if any(s.type == "expression_statement" for s in _statements(body)):
+                return [([condition], "reject", "else action")]
+    if statements and any(s.type not in {"if_statement", "pass_statement", "return_statement"} for s in statements):
+        note(node, "unmodeled branch outcome")
+    return []
+
+
+def _value_predicates(node: Node, source: bytes, local_names: set[str], note: _Note) -> list[_Predicate]:
+    value = node.child_by_field_name("body") if node.type == "lambda" else _return_value(node)
+    if value is None:
+        return []
+    inner = _unwrap(value)
+    if inner.type == "identifier" and node.type == "return_statement":
+        assigned = _adjacent_definition(node, inner, source)
+        if assigned is not None:
+            value, inner = assigned, _unwrap(assigned)
+        elif _text(inner, source) in local_names:
+            note(node, "unresolved return value")
+    if inner.type == "dictionary":
+        predicates = []
+        for pair in inner.named_children:
+            field = pair.child_by_field_name("value")
+            if field is None:
+                continue
+            key = _text(pair.child_by_field_name("key"), source)
+            if _unwrap(field).type == "identifier" and node.type == "return_statement":
+                assigned = _adjacent_definition(node, _unwrap(field), source)
+                if assigned is not None:
+                    field = assigned
+            if _unwrap(field).type in {"comparison_operator", "boolean_operator", "not_operator"}:
+                predicates.append(([field], "accept", "field " + key))
+            elif _unwrap(field).type in {"identifier", "call"}:
+                note(field, f"unresolved value of field {key}")
+        return predicates
+    if inner.type == "conditional_expression":
+        yes, test, no = _statements(inner)
+        if yes.type == no.type and yes.type in {"false", "true", "none"}:
+            return []
+        form = "reject" if yes.type == "false" and no.type == "true" else "accept"
+        return [([test], form, "conditional choice")]
+    expressions = _accept_condition(value)
+    if inner.type == "call":
+        note(node, "call result treated symbolically")
+    return [(expressions, "accept", "")] if expressions else []
+
+
+def _statements(body: Node | None) -> list[Node]:
+    return [] if body is None else [child for child in body.named_children if not child.is_extra]
+
+
+def _adjacent_definition(statement: Node, name: Node, source: bytes) -> Node | None:
+    previous = statement.prev_named_sibling
+    while previous is not None and previous.is_extra:
+        previous = previous.prev_named_sibling
+    if previous is not None and previous.type == "expression_statement":
+        assignment = _return_value(previous)
+        if assignment is not None and assignment.type == "assignment":
+            if _text(assignment.child_by_field_name("left"), source) == _text(name, source):
+                return assignment.child_by_field_name("right")
+    return None
+
+
+def _fragment(
+    file: str, source: bytes, symbol: str, local_names: set[str], context: list[tuple[Node, bool]],
+    expressions: Sequence[Node], form: _Form, decision: str, use_line: int,
+) -> Fragment:
+    bindings: dict[str, str] = {}
+    outer = []
+    for predicate, positive in context:
+        term = _condition_tree(predicate, source, local_names, bindings)
+        outer.append(term if positive else ("not", term))
+    terms = [_condition_tree(expr, source, local_names, bindings) for expr in expressions]
+    condition = terms[0] if len(terms) == 1 else ("or", *terms)
+    if outer:
+        if form == "reject" and decision in {"else action", "conditional choice"}:
+            # The editable leaf has negative polarity, but the path is still required.
+            condition = ("not", ("and", *outer, ("not", condition)))
+        else:
+            condition = ("and", *outer, condition)
+    if isinstance(condition, str):
+        condition = ("name", condition)
+    first, last = expressions[0], expressions[-1]
+    start = context[0][0] if context else first
+    return Fragment(
+        language="python", loc=Location(file, start.start_point.row + 1, max(use_line, last.end_point.row + 1)),
+        span=(last.start_byte, last.end_byte), symbol=symbol, form=form, tree=condition,
+        bindings=tuple((placeholder, name) for name, placeholder in bindings.items()),
+        text=" or ".join(_text(expression, source) for expression in expressions), decision=decision,
+    )
 
 
 def _return_value(node: Node) -> Node | None:
@@ -109,14 +256,19 @@ def _guard(node: Node, source: bytes) -> tuple[Node, str | tuple] | None:
     if condition is None or body is None:
         return None
     statements = [child for child in body.named_children if not child.is_extra]
-    if len(statements) != 1:
+    if not statements:
         return None
-    statement = statements[0]
+    *prefix, statement = statements
+    if any(s.type != "expression_statement" or _return_value(s).type != "call" for s in prefix):
+        return None
     if statement.type == "raise_statement":
-        return condition, syntax_tokens(statement, source)
+        return condition, syntax_tokens(body if prefix else statement, source)
     if statement.type == "return_statement":
         value = _return_value(statement)
-        if value is not None and (outcome := _unwrap(value).type) in {"false", "none", "true"}:
+        outcome = _unwrap(value).type if value is not None else "none"
+        if outcome in {"false", "none", "true"}:
+            if prefix and outcome != "true":
+                return condition, (outcome, syntax_tokens(body, source))
             return condition, outcome
     return None
 
@@ -124,7 +276,7 @@ def _guard(node: Node, source: bytes) -> tuple[Node, str | tuple] | None:
 def _enclosing_function(node: Node) -> Node | None:
     parent = node.parent
     while parent is not None:
-        if parent.type == "function_definition":
+        if parent.type in {"function_definition", "lambda"}:
             return parent
         if parent.type == "class_definition":
             break

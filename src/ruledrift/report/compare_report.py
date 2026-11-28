@@ -1,8 +1,8 @@
 """`ruledrift compare A B`: two checks side by side, which one is easier to change."""
 import json
-from dataclasses import asdict
 
 from ..model import RISK_ORDER, Report
+from .json_report import report_dict
 from .text_report import _LOOK, _paint, _problem, split, verdict
 
 _ROWS = (("verdict", "verdict"), ("risk", "risk"), ("copies", "copies"),
@@ -62,7 +62,7 @@ def to_compare(a: Report, b: Report, names: tuple[str, str], fail_on=("MEDIUM", 
 
 def to_compare_json(a: Report, b: Report, names: tuple[str, str], fail_on=("MEDIUM", "MEDIUM")) -> str:
     """Byte-stable like report.json: both reports with their summaries."""
-    sides = {key: {"name": n, "summary": summary(r, f), "report": asdict(r)}
+    sides = {key: {"name": n, "summary": summary(r, f), "report": report_dict(r)}
              for key, n, r, f in zip(("a", "b"), names, (a, b), fail_on)}
     return json.dumps(sides, sort_keys=True, indent=2, ensure_ascii=False) + "\n"
 

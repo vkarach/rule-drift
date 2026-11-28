@@ -444,6 +444,9 @@ def detect(
     min_terms: int = 2,
     *,
     ignored_ids: set[str] | frozenset[str] = frozenset(),
+    previous: Mapping[Fragment, str] | None = None,
+    coverage: dict[str, int] | None = None,
+    notes: list[str] | None = None,
 ) -> list[Finding]:
     """Group duplicates (RD001) and find drift (RD002). Stage 1 (A2), stage 2 (A3, A4), stage 3 (A5, A6)."""
     # 1. Normalize and filter by min_terms (applied last per Plan L141) and domain anchor (A7)
@@ -459,6 +462,8 @@ def detect(
         # Skip vacuous tautologies/contradictions (0 essential atoms)
         if sem_fp is not None and len(sem_fp.essential_atoms) == 0:
             continue
+        if sem_fp is None and notes is not None:
+            notes.append(f"{frag.loc.file}:{frag.loc.start_line}: semantic fingerprint unavailable, structural comparison used")
         sem_key = sem_fp.key() if sem_fp is not None else canonical
         eligible.append(
             _NormItem(
@@ -471,6 +476,8 @@ def detect(
             )
         )
 
+    if coverage is not None:
+        coverage["eligible"] = len(eligible)
     if not eligible:
         return []
 
@@ -499,6 +506,10 @@ def detect(
         )
 
     # 3. Connect drifted equivalence classes within the same language
+    prior_groups = [
+        {previous[m.fragment] for m in c.members if m.fragment in previous} for c in classes
+    ] if previous else []
+    decisions = [{m.fragment.decision for m in c.members} for c in classes]
     uf = _UnionFind(len(classes))
     edge_diffs: dict[tuple[int, int], tuple[str, str | tuple, str | None]] = {}
     edge_pairs: dict[tuple[int, int], tuple[tuple, tuple, dict[str, str], dict[int, str]]] = {}
@@ -506,7 +517,24 @@ def detect(
         for j in range(i + 1, len(classes)):
             if classes[i].language != classes[j].language:
                 continue
-            drift = _pair_drift(classes[i], classes[j])
+            left, right = classes[i], classes[j]
+            shared_history = bool(prior_groups and prior_groups[i] & prior_groups[j])
+            # Distinct observed actions alone give no evidence of a shared operation.
+            drift = _pair_drift(left, right)
+            if drift and not shared_history and decisions[i].isdisjoint(decisions[j]) and all(
+                d.startswith("call ") for d in decisions[i] | decisions[j]
+            ):
+                if notes is not None:
+                    sites = [m.fragment for c in (left, right) for m in c.members]
+                    where = ", ".join(f"{f.loc.file}:{f.loc.start_line} ({f.decision})" for f in sites)
+                    notes.append(f"similar conditions control distinct actions: {where}")
+                continue
+            if drift is None and shared_history and len(left.names) <= 1 and len(right.names) <= 1:
+                names = {**right.names, **left.names}
+                difference = semantic_compare(left.tree, right.tree, names=names)
+                if difference is not None and difference.compact_witness:
+                    drift = ("history", "These conditions matched in the base revision.",
+                             difference.compact_witness, left.tree, right.tree, names)
             if drift is not None:
                 uf.union(i, j)
                 edge_diffs[(i, j)] = (drift[0], drift[1], drift[2])
