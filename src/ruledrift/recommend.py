@@ -36,7 +36,7 @@ from tree_sitter import Node
 
 from . import config as config_mod
 from . import pipeline
-from .adapters._syntax import walk
+from .adapters._syntax import syntax_tokens, walk
 from .config import Config
 from .detect import _iter_var_alignments
 from .experiment.patcher import check_span
@@ -451,7 +451,7 @@ def _find_guard_group_replacement(
     source_bytes: bytes,
     frag: Fragment,
     call_expr: str,
-) -> tuple[int, int, str] | None:
+) -> tuple[int, int, str] | str | None:
     """Locate consecutive guard `if_statement`s for a `reject` fragment and build replacement."""
     tree = parse(language, source_bytes)
     start_row = frag.loc.start_line - 1
@@ -465,10 +465,13 @@ def _find_guard_group_replacement(
         return None
 
     last_if: Node | None = None
+    answers = set()
     sib: Node | None = first_if
     while sib is not None:
         if sib.type == "if_statement" and sib.start_point.row <= end_row:
             cond_node = sib.child_by_field_name("condition")
+            if (answer := sib.child_by_field_name("consequence")) is not None:
+                answers.add(tuple(t for t in syntax_tokens(answer, source_bytes) if t[0] not in {"{", "}", ";"}))
             if cond_node is not None and cond_node.start_byte <= frag.span[0] and frag.span[1] <= cond_node.end_byte:
                 last_if = sib
                 break
@@ -476,6 +479,8 @@ def _find_guard_group_replacement(
 
     if last_if is None:
         return None
+    if len(answers) > 1:
+        return "guards answer differently"
 
     consequence = last_if.child_by_field_name("consequence")
     if consequence is None:
@@ -704,7 +709,7 @@ def _synthesize_patch(
             site_edits.append(SiteEdit(loc_str, frag.symbol, "accept", call_expr))
         else:
             guard_rep = _find_guard_group_replacement(language, src_bytes, frag, call_expr)
-            if guard_rep is None:
+            if guard_rep is None or isinstance(guard_rep, str):
                 return (
                     helper_name,
                     helper_file,
@@ -712,7 +717,7 @@ def _synthesize_patch(
                     site_edits,
                     {},
                     "",
-                    f"{loc_str} guard block uses outer branch context; manual refactor advised",
+                    f"{loc_str} {guard_rep or 'guard block uses outer branch context'}; manual refactor advised",
                 )
             g_start, g_end, g_text = guard_rep
             byte_edits_by_file.setdefault(frag.loc.file, []).append((g_start, g_end, g_text))

@@ -6,7 +6,7 @@ from typing import Literal
 from tree_sitter import Node, Tree
 
 from ..model import Fragment, Location
-from ._syntax import boolean_operands, guard_group, if_context, syntax_tokens
+from ._syntax import Exit, boolean_operands, exit_chain, guard_group, if_context, is_answer, syntax_tokens
 from ._syntax import source_text as _text
 from ._syntax import unwrap_parentheses as _unwrap
 from ._syntax import walk as _walk
@@ -19,6 +19,8 @@ _LITERALS = {"false", "float", "integer", "none", "string", "true"}
 _COMPARISON_OPERATORS = {"==", "!=", "<", "<=", ">", ">="}
 _FOLDABLE = _CONDITIONS | _LITERALS | {"subscript", "unary_operator"}
 _QUANTIFIERS = {"all": "and", "any": "or"}
+_ANSWERS = {"call", "dictionary", "false", "float", "integer", "list", "none", "string", "tuple"}
+_VERDICTS = {"boolean_operator", "comparison_operator", "not_operator", "true"}
 _SCOPES = frozenset({
     "class_definition", "dictionary_comprehension", "function_definition",
     "generator_expression", "lambda", "list_comprehension", "set_comprehension",
@@ -38,6 +40,7 @@ def extract(file: str, tree: Tree, source: bytes, notes: list[str] | None = None
     fragments: list[Fragment] = []
     locals_by_scope: dict[Node, set[str]] = {}
     grouped_guards: set[Node] = set()
+    chained: set[Node] = set()
     values = Values(tree.root_node, source)
 
     def note(node: Node, reason: str) -> None:
@@ -60,7 +63,7 @@ def extract(file: str, tree: Tree, source: bytes, notes: list[str] | None = None
             continue
         local_names = _local_names(scope, source, locals_by_scope)
         if node.type in {"if_statement", "elif_clause"}:
-            predicates = _branch_predicates(node, source, grouped_guards, note)
+            predicates = _branch_predicates(node, source, grouped_guards, chained, note)
         elif node.type == "if_clause":
             clauses = node.parent.named_children
             loops = [c for c in clauses if c.type == "for_in_clause"]
@@ -115,7 +118,15 @@ def extract(file: str, tree: Tree, source: bytes, notes: list[str] | None = None
     return fragments
 
 
-def _branch_predicates(node: Node, source: bytes, grouped_guards: set[Node], note: _Note) -> list[_Predicate]:
+def _branch_predicates(
+    node: Node, source: bytes, grouped_guards: set[Node], chained: set[Node], note: _Note,
+) -> list[_Predicate]:
+    chain = exit_chain(node, source, chained, _refusal, _guard, _succeeds)
+    whole = [] if chain is None else [(chain, "reject", "")]
+    return [*whole, *_own_predicates(node, source, grouped_guards, note)]
+
+
+def _own_predicates(node: Node, source: bytes, grouped_guards: set[Node], note: _Note) -> list[_Predicate]:
     group = guard_group(node, source, grouped_guards, _guard)
     if group is not None:
         expressions, outcome = group
@@ -289,6 +300,43 @@ def _guard(node: Node, source: bytes) -> tuple[Node, str | tuple] | None:
                 return condition, (outcome, syntax_tokens(body, source))
             return condition, outcome
     return None
+
+
+def _refusal(node: Node, source: bytes) -> Exit | None:
+    if node.type != "if_statement" or node.has_error or node.child_by_field_name("alternative") is not None:
+        return None
+    condition = node.child_by_field_name("condition")
+    statements = _statements(node.child_by_field_name("consequence"))
+    if condition is None or not statements:
+        return None
+    *prefix, statement = statements
+    if any(s.type != "expression_statement" or _return_value(s).type != "call" for s in prefix):
+        return None
+    if statement.type == "raise_statement":
+        return Exit(condition, True, syntax_tokens(statement, source))
+    if statement.type != "return_statement":
+        return None
+    value = _return_value(statement)
+    if value is None:
+        # a call before a bare return is the work itself, not a refusal
+        return None if prefix else Exit(condition, False, ())
+    value = _unwrap(value)
+    if not is_answer(value, source, _ANSWERS, {"call"}, _VERDICTS):
+        return None
+    return Exit(condition, False, syntax_tokens(value, source))
+
+
+def _succeeds(statement: Node | None, exits: list[Exit], source: bytes) -> bool:
+    if statement is None:
+        return all(found.raises for found in exits)
+    if statement.type == "expression_statement":
+        return True
+    if statement.type != "return_statement" or (value := _return_value(statement)) is None:
+        return False
+    value = _unwrap(value)
+    if value.type not in _ANSWERS | {"true"}:
+        return False
+    return syntax_tokens(value, source) not in {found.answer for found in exits if not found.raises}
 
 
 def _enclosing_function(node: Node) -> Node | None:

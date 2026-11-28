@@ -1,5 +1,5 @@
-from collections.abc import Callable, Iterator
-from typing import Hashable
+from collections.abc import Callable, Container, Iterator
+from typing import Hashable, NamedTuple
 
 from tree_sitter import Node
 
@@ -49,6 +49,56 @@ def guard_group(
             grouped.add(sibling)
         sibling = sibling.next_named_sibling
     return expressions, outcome
+
+
+class Exit(NamedTuple):
+    condition: Node
+    raises: bool
+    answer: tuple
+
+
+def exit_chain(
+    node: Node,
+    source: bytes,
+    chained: set[Node],
+    refusal: Callable[[Node, bytes], Exit | None],
+    classify: Callable[[Node, bytes], tuple[Node, Hashable] | None],
+    succeeds: Callable[[Node | None, list[Exit], bytes], bool],
+) -> list[Node] | None:
+    if node in chained:
+        return None
+    run: list[tuple[Node, Exit]] = []
+    sibling = node
+    while sibling is not None:
+        if not sibling.is_extra:
+            found = refusal(sibling, source)
+            if found is None:
+                break
+            run.append((sibling, found))
+        sibling = sibling.next_named_sibling
+    if len(run) < 2:
+        return None
+    outcomes = [classify(statement, source) for statement, _ in run]
+    # equal answers are already one group
+    if all(outcome is not None and outcome[1] == outcomes[0][1] for outcome in outcomes):
+        return None
+    if not succeeds(sibling, [found for _, found in run], source):
+        return None
+    chained.update(statement for statement, _ in run[1:])
+    return [found.condition for _, found in run]
+
+
+def is_answer(value: Node, source: bytes, kinds: Container[str], calls: Container[str], decides: Container[str]) -> bool:
+    # a constant reply such as a message or error object, not work or a verdict
+    if value.type not in kinds:
+        return False
+    for node in walk(value):
+        if node.type in decides:
+            return False
+        if node.type in calls and (arguments := node.child_by_field_name("arguments")) is not None:
+            if any(child.type in {"identifier", "attribute", "member_expression"} for child in walk(arguments)):
+                return False
+    return True
 
 
 def boolean_operands(node: Node, operator: str) -> list[Node]:

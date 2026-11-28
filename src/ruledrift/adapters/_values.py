@@ -1,4 +1,3 @@
-"""What a Python name stands for at one use, when only one value is possible."""
 from typing import NamedTuple
 
 from tree_sitter import Node
@@ -33,7 +32,7 @@ class Values:
         return self._constants.get(name)
 
     def local(self, use: Node) -> Node | None:
-        """The only value `use` can hold: one plain assignment that always runs before it, unchanged since."""
+        # only a single plain assignment that always runs first and stays unchanged counts
         name = _text(use, self._source)
         scope = use.parent
         while scope is not None:

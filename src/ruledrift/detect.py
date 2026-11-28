@@ -539,7 +539,9 @@ def detect(
 
     classes: list[_EquivClass] = []
     for lang, gkey in sorted(by_key):
-        members = tuple(sorted(by_key[(lang, gkey)], key=lambda m: _frag_sort_key(m.fragment)))
+        # an exit chain can mean the same as its last exit, which is one site and not two
+        sites = {(m.fragment.loc, m.fragment.span): m for m in by_key[(lang, gkey)]}
+        members = tuple(sorted(sites.values(), key=lambda m: _frag_sort_key(m.fragment)))
         # Pick the shortest canonical tree as clean representative (e.g. flat over expanded)
         rep = min(members, key=lambda m: (len(m.canonical), m.canonical))
         classes.append(

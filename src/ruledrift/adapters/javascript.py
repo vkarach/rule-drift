@@ -5,7 +5,7 @@ from typing import Literal
 from tree_sitter import Node, Tree
 
 from ..model import Fragment, Location
-from ._syntax import boolean_operands, guard_group, if_context, syntax_tokens
+from ._syntax import Exit, boolean_operands, exit_chain, guard_group, if_context, is_answer, syntax_tokens
 from ._syntax import source_text as _text
 from ._syntax import unwrap_parentheses as _unwrap
 from ._syntax import walk
@@ -20,6 +20,10 @@ _PATTERNS = {"array_pattern", "formal_parameters", "object_pattern", "rest_patte
 _LOGICAL = {"&&": "and", "||": "or"}
 _COMPARISONS = {"===": "==", "!==": "!=", "<": "<", "<=": "<=", ">": ">", ">=": ">="}
 _PREDICATES = {"==", "!=", "in", "instanceof"}
+_CALLS = {"call_expression", "new_expression"}
+_ANSWERS = _CALLS | {"array", "false", "null", "number", "object", "string", "template_string", "undefined"}
+
+type _Form = Literal["accept", "reject"]
 
 
 def extract(file: str, tree: Tree, source: bytes, notes: list[str] | None = None) -> list[Fragment]:
@@ -27,6 +31,7 @@ def extract(file: str, tree: Tree, source: bytes, notes: list[str] | None = None
     fragments: list[Fragment] = []
     scope_names: dict[Node, set[str]] = {}
     grouped_guards: set[Node] = set()
+    chained: set[Node] = set()
     for node in walk(tree.root_node):
         if node.type not in {"if_statement", "arrow_function", "return_statement"}:
             continue
@@ -36,7 +41,6 @@ def extract(file: str, tree: Tree, source: bytes, notes: list[str] | None = None
         scope = node if node.type == "arrow_function" else _enclosing_function(node)
         if scope is None:
             continue
-        form: Literal["accept", "reject"] = "accept"
         context = []
         switch = None
         if node.type == "if_statement":
@@ -46,54 +50,62 @@ def extract(file: str, tree: Tree, source: bytes, notes: list[str] | None = None
             switch = _switch_context(node, scope, source)
             if switch is False:
                 continue
-            group = guard_group(node, source, grouped_guards, _guard)
-            if group is None:
-                if notes is not None:
-                    notes.append(f"{file}:{node.start_point.row + 1}: JavaScript branch has no standalone guard fragment")
-                continue
-            expressions, outcome = group
-            form = "accept" if outcome == "true" else "reject"
+            found: list[tuple[list[Node], _Form]] = []
+            if (chain := exit_chain(node, source, chained, _refusal, _guard, _succeeds)) is not None:
+                found.append((chain, "reject"))
+            if (group := guard_group(node, source, grouped_guards, _guard)) is not None:
+                found.append((group[0], "accept" if group[1] == "true" else "reject"))
+            if not found and node not in chained and notes is not None:
+                notes.append(f"{file}:{node.start_point.row + 1}: JavaScript branch has no standalone guard fragment")
         else:
             expression = node.child_by_field_name("body") if node.type == "arrow_function" else _first_child(node)
             if expression is None or expression.has_error or not _is_condition(_unwrap(expression)):
                 continue
-            expressions = [expression]
+            found = [([expression], "accept")]
 
-        first, last = expressions[0], expressions[-1]
-        bindings: dict[tuple[str, Node], str] = {}
-
-        def lower(expression: Node) -> tuple | str:
-            local_names, properties = _local_names(expression, source, scope_names)
-            return _condition_tree(expression, source, local_names, bindings, properties)
-
-        outer = []
-        for predicate, positive in context:
-            term = lower(predicate)
-            outer.append(term if positive else ("not", term))
-        if switch is not None:
-            selector, value = switch
-            outer.append(("cmp", "==", lower(selector), lower(value)))
-        terms = [lower(expression) for expression in expressions]
-        condition = terms[0] if len(terms) == 1 else ("or", *terms)
-        if outer:
-            condition = ("and", *outer, condition)
-        if isinstance(condition, str):
-            condition = ("name", condition)
-        start = min(
-            [first, *(predicate for predicate, _ in context), *(switch or ())],
-            key=lambda candidate: candidate.start_byte,
-        )
-        fragments.append(Fragment(
-            language="javascript",
-            loc=Location(file, start.start_point.row + 1, last.end_point.row + 1),
-            span=(last.start_byte, last.end_byte),
-            symbol=_function_name(scope, source),
-            form=form,
-            tree=condition,
-            bindings=tuple((placeholder, name) for (name, _), placeholder in bindings.items()),
-            text=" || ".join(_text(expression, source) for expression in expressions),
-        ))
+        for expressions, form in found:
+            fragments.append(_fragment(file, source, scope, scope_names, context, switch, expressions, form))
     return fragments
+
+
+def _fragment(
+    file: str, source: bytes, scope: Node, scope_names: dict[Node, set[str]],
+    context: list[tuple[Node, bool]], switch: tuple[Node, Node] | None, expressions: list[Node], form: _Form,
+) -> Fragment:
+    first, last = expressions[0], expressions[-1]
+    bindings: dict[tuple[str, Node], str] = {}
+
+    def lower(expression: Node) -> tuple | str:
+        local_names, properties = _local_names(expression, source, scope_names)
+        return _condition_tree(expression, source, local_names, bindings, properties)
+
+    outer = []
+    for predicate, positive in context:
+        term = lower(predicate)
+        outer.append(term if positive else ("not", term))
+    if switch is not None:
+        selector, value = switch
+        outer.append(("cmp", "==", lower(selector), lower(value)))
+    terms = [lower(expression) for expression in expressions]
+    condition = terms[0] if len(terms) == 1 else ("or", *terms)
+    if outer:
+        condition = ("and", *outer, condition)
+    if isinstance(condition, str):
+        condition = ("name", condition)
+    start = min(
+        [first, *(predicate for predicate, _ in context), *(switch or ())],
+        key=lambda candidate: candidate.start_byte,
+    )
+    return Fragment(
+        language="javascript",
+        loc=Location(file, start.start_point.row + 1, last.end_point.row + 1),
+        span=(last.start_byte, last.end_byte),
+        symbol=_function_name(scope, source),
+        form=form,
+        tree=condition,
+        bindings=tuple((placeholder, name) for (name, _), placeholder in bindings.items()),
+        text=" || ".join(_text(expression, source) for expression in expressions),
+    )
 
 
 def _first_child(node: Node) -> Node | None:
@@ -133,6 +145,54 @@ def _guard(node: Node, source: bytes) -> tuple[Node, str | tuple] | None:
     if statement.type == "throw_statement":
         return condition, syntax_tokens(value, source)
     return None
+
+
+def _refusal(node: Node, source: bytes) -> Exit | None:
+    if node.type != "if_statement" or node.has_error or node.child_by_field_name("alternative") is not None:
+        return None
+    if node.parent is None or node.parent.type not in {"statement_block", "switch_case"}:
+        return None
+    header, statement = node.child_by_field_name("condition"), node.child_by_field_name("consequence")
+    condition = _first_child(header) if header is not None else None
+    if condition is None or statement is None:
+        return None
+    preceding = []
+    if statement.type == "statement_block":
+        statements = [child for child in statement.named_children if not child.is_extra]
+        if not statements:
+            return None
+        *preceding, statement = statements
+        if not all(child.type == "expression_statement" and _first_child(child).type == "call_expression" for child in preceding):
+            return None
+    if statement.type == "throw_statement":
+        return Exit(condition, True, syntax_tokens(statement, source))
+    if statement.type != "return_statement":
+        return None
+    value = _first_child(statement)
+    if value is None:
+        # a call before a bare return is the work itself, not a refusal
+        return None if preceding else Exit(condition, False, ())
+    value = _unwrap(value)
+    if _is_condition_operator(value) or not is_answer(value, source, _ANSWERS, _CALLS, {"true"}):
+        return None
+    return Exit(condition, False, syntax_tokens(value, source))
+
+
+def _succeeds(statement: Node | None, exits: list[Exit], source: bytes) -> bool:
+    if statement is None:
+        return all(found.raises for found in exits)
+    if statement.type in {"expression_statement", "lexical_declaration", "variable_declaration"}:
+        return True
+    if statement.type != "return_statement" or (value := _first_child(statement)) is None:
+        return False
+    value = _unwrap(value)
+    if value.type not in _ANSWERS | {"true"}:
+        return False
+    return syntax_tokens(value, source) not in {found.answer for found in exits if not found.raises}
+
+
+def _is_condition_operator(node: Node) -> bool:
+    return node.type == "binary_expression" and _is_condition(node)
 
 
 def _switch_context(node: Node, scope: Node, source: bytes) -> tuple[Node, Node] | Literal[False] | None:
