@@ -82,6 +82,13 @@ class SemanticDiff:
     counterexample: str | None
     diff_formula: str | None = None  # Exact minimized F1 XOR F2 condition (Quine-McCluskey)
 
+    @property
+    def compact_witness(self) -> str | None:
+        """Short assignment-only witness (e.g. `hold=true, ready=true, vip=true`)."""
+        if self.counterexample is None:
+            return None
+        return self.counterexample.split(" -> ", 1)[0]
+
 
 def _fmt_num(val: float) -> str:
     return str(int(val)) if float(val).is_integer() else f"{val:g}"
