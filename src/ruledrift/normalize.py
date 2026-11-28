@@ -19,6 +19,7 @@ Mathematical & algebraic canonicalization passes (all 100% deterministic):
 
 from __future__ import annotations
 
+from ast import literal_eval
 from itertools import permutations
 from typing import Any
 
@@ -72,6 +73,90 @@ def _is_var(node: Any) -> bool:
     return isinstance(node, tuple) and len(node) == 2 and node[0] == "var"
 
 
+_OP_ALIASES: dict[str, str] = {
+    "===": "==",
+    "!==": "!=",
+    "is": "==",
+    "is not": "!=",
+    "&&": "and",
+    "||": "or",
+    "!": "not",
+}
+
+_LENGTH_CALLS = frozenset({"len", "count", "size", "length"})
+
+
+def _parse_dev_b_literal(node_type: str, raw_val: Any) -> tuple:
+    """Parse Dev B adapter `("literal", node_type, value)` tuples into canonical `("lit", ...)`."""
+    nt = str(node_type).lower()
+    if nt in ("none", "null"):
+        return ("lit", "null", None)
+    if nt == "true":
+        return ("lit", "bool", True)
+    if nt == "false":
+        return ("lit", "bool", False)
+    if nt == "bool":
+        if isinstance(raw_val, bool):
+            return ("lit", "bool", raw_val)
+        return ("lit", "bool", str(raw_val).lower() == "true")
+    if nt in ("integer", "int"):
+        try:
+            return _make_lit(int(str(raw_val), 0))
+        except ValueError:
+            return ("opaque", str(raw_val))
+    if nt in ("float", "number"):
+        try:
+            return _make_lit(float(raw_val))
+        except ValueError:
+            return ("opaque", str(raw_val))
+    if nt in ("string", "str"):
+        return ("lit", "str", str(raw_val))
+    return _make_lit(raw_val)
+
+
+def _lower_infix_compare(parts: tuple[Any, ...]) -> tuple:
+    """Lower Dev B infix/chained `("compare", a, op1, b, op2, c, ...)` into canonical `cmp`/`and`."""
+    # First collapse 2-token Python operators: ("is", "not") -> "is not", ("not", "in") -> "not in"
+    tokens: list[Any] = []
+    i = 0
+    while i < len(parts):
+        if (
+            i + 1 < len(parts)
+            and parts[i] == "is"
+            and parts[i + 1] == "not"
+        ):
+            tokens.append("is not")
+            i += 2
+        elif (
+            i + 1 < len(parts)
+            and parts[i] == "not"
+            and parts[i + 1] == "in"
+        ):
+            tokens.append("not in")
+            i += 2
+        else:
+            tokens.append(parts[i])
+            i += 1
+
+    # Expect odd length >= 3: expr0, op0, expr1, op1, expr2, ...
+    if len(tokens) < 3 or len(tokens) % 2 == 0:
+        return ("opaque", repr(("compare", *parts)))
+
+    cmps: list[tuple] = []
+    for idx in range(0, len(tokens) - 2, 2):
+        lhs = _canonicalize_raw(tokens[idx])
+        raw_op = str(tokens[idx + 1])
+        rhs = _canonicalize_raw(tokens[idx + 2])
+        if raw_op in ("in", "not in"):
+            tag = "in" if raw_op == "in" else "not_in"
+            cmps.append(_canonicalize_raw((tag, tokens[idx], tokens[idx + 2])))
+        else:
+            op = _OP_ALIASES.get(raw_op, raw_op)
+            cmps.append(("cmp", op, lhs, rhs))
+
+    return cmps[0] if len(cmps) == 1 else ("and", *cmps)
+
+
 def _canonicalize_raw(node: Any) -> tuple:
     """Lower adapter tuple variations into a uniform internal tuple AST."""
     if isinstance(node, str):
@@ -81,12 +166,29 @@ def _canonicalize_raw(node: Any) -> tuple:
     if not isinstance(node, tuple) or len(node) == 0:
         return ("opaque", repr(node))
 
-    tag = node[0]
-    if tag in ("var", "name", "id") and len(node) == 2:
+    tag = _OP_ALIASES.get(str(node[0]), node[0])
+    if tag in ("var", "id") and len(node) == 2:
         return ("var", str(node[1]))
+
+    # Dev B convention: ("name", "$0") is a local placeholder; ("name", "can_dispatch") is a global symbol!
+    if tag == "name" and len(node) == 2:
+        s = str(node[1])
+        return ("var", s) if s.startswith("$") else ("sym", s)
+
+    if tag == "sym" and len(node) == 2:
+        return ("sym", str(node[1]))
+
+    if tag == "expr" and len(node) == 2:
+        return ("opaque", str(node[1]))
+
+    if tag == "keyword" and len(node) == 3:
+        return ("keyword", str(node[1]), _canonicalize_raw(node[2]))
 
     if tag == "attr" and len(node) == 3:
         return ("attr", _canonicalize_raw(node[1]), str(node[2]))
+
+    if tag == "literal" and len(node) == 3:
+        return _parse_dev_b_literal(node[1], node[2])
 
     if tag in ("lit", "const", "num", "str", "bool"):
         if len(node) == 3 and tag == "lit" and node[1] in ("null", "bool", "int", "float", "str"):
@@ -101,18 +203,98 @@ def _canonicalize_raw(node: Any) -> tuple:
     if tag == "not" and len(node) == 2:
         return ("not", _canonicalize_raw(node[1]))
 
+    if tag == "unary" and len(node) == 3 and _OP_ALIASES.get(str(node[1]), node[1]) == "not":
+        return ("not", _canonicalize_raw(node[2]))
+
     if tag in ("and", "or"):
         return (tag, *(_canonicalize_raw(child) for child in node[1:]))
 
-    if tag in ("cmp", "compare") and len(node) == 4:
-        return ("cmp", str(node[1]), _canonicalize_raw(node[2]), _canonicalize_raw(node[3]))
+    if tag in ("binop", "binary") and len(node) >= 4:
+        op_norm = _OP_ALIASES.get(str(node[1]), str(node[1]))
+        if op_norm in ("and", "or"):
+            return (op_norm, *(_canonicalize_raw(c) for c in node[2:]))
+        if op_norm in COMPARE_OPS and len(node) == 4:
+            return ("cmp", op_norm, _canonicalize_raw(node[2]), _canonicalize_raw(node[3]))
+
+    if tag in ("ite", "if", "ternary") and len(node) == 4:
+        cond = _canonicalize_raw(node[1])
+        then_e = _canonicalize_raw(node[2])
+        else_e = _canonicalize_raw(node[3])
+        return ("or", ("and", cond, then_e), ("and", ("not", cond), else_e))
+
+    if tag in ("in", "not_in") and len(node) >= 3:
+        target = _canonicalize_raw(node[1])
+        raw_vals = node[2:]
+        # If Dev B's adapter emitted ("expr", '["SK", "CZ"]') or ("expr", '("int", "float")')
+        # for a constant container in Python `x in (...)`, parse constant primitive elements safely.
+        if (
+            len(raw_vals) == 1
+            and isinstance(raw_vals[0], tuple)
+            and len(raw_vals[0]) == 2
+            and raw_vals[0][0] in ("expr", "opaque")
+        ):
+            raw_container_text = str(raw_vals[0][1])
+            parsed_elems: list[tuple] | None = None
+            try:
+                val = literal_eval(raw_container_text)
+                if isinstance(val, (tuple, list, set, frozenset)) and all(
+                    v is None or isinstance(v, (bool, int, float, str)) for v in val
+                ):
+                    parsed_elems = [_make_lit(v) for v in val]
+            except (SyntaxError, ValueError):
+                parsed_elems = None
+            if parsed_elems is not None:
+                if not parsed_elems:
+                    return _make_lit(tag == "not_in")
+                eqs = tuple(("cmp", "==", target, elem) for elem in parsed_elems)
+                disj: tuple = eqs[0] if len(eqs) == 1 else ("or", *eqs)
+                return ("not", disj) if tag == "not_in" else disj
+            # Non-literal dynamic membership container (e.g. `x in allowed_regions`)
+            return (tag, target, ("opaque", raw_container_text))
+
+        _EXPR_TAGS = frozenset({
+            "lit", "literal", "const", "num", "str", "bool",
+            "var", "attr", "call", "name", "sym", "expr", "opaque",
+        })
+        if len(raw_vals) == 1 and isinstance(raw_vals[0], (tuple, list)):
+            inner = raw_vals[0]
+            if isinstance(inner, list) or (
+                isinstance(inner, tuple) and (not inner or inner[0] not in _EXPR_TAGS)
+            ):
+                raw_vals = tuple(inner)
+        if not raw_vals:
+            return _make_lit(tag == "not_in")
+        eqs = tuple(("cmp", "==", target, _canonicalize_raw(v)) for v in raw_vals)
+        disj = eqs[0] if len(eqs) == 1 else ("or", *eqs)
+        return ("not", disj) if tag == "not_in" else disj
+
+    if tag in ("+", "add", "-", "sub") and len(node) == 3:
+        op_name = "add" if tag in ("+", "add") else "sub"
+        return (op_name, _canonicalize_raw(node[1]), _canonicalize_raw(node[2]))
+
+    if tag in ("cmp", "compare") and len(node) >= 4:
+        # Distinguish prefix ("cmp", ">=", l, r) from Dev B infix/chained ("compare", l, ">=", r, ...)
+        first = node[1]
+        if (
+            len(node) == 4
+            and isinstance(first, str)
+            and (_OP_ALIASES.get(first, first) in COMPARE_OPS)
+        ):
+            cmp_op = _OP_ALIASES.get(first, first)
+            return ("cmp", cmp_op, _canonicalize_raw(node[2]), _canonicalize_raw(node[3]))
+        return _lower_infix_compare(node[1:])
 
     if tag in COMPARE_OPS and len(node) == 3:
         return ("cmp", str(tag), _canonicalize_raw(node[1]), _canonicalize_raw(node[2]))
 
     if tag == "call" and len(node) >= 2:
         fn = node[1]
-        norm_fn: Any = str(fn) if isinstance(fn, str) else _canonicalize_raw(fn)
+        if isinstance(fn, str):
+            norm_fn: Any = fn
+        elif isinstance(fn, tuple) and len(fn) == 2 and fn[0] in ("name", "sym") and not str(fn[1]).startswith("$"):
+            norm_fn = str(fn[1])
+        else:
+            norm_fn = _canonicalize_raw(fn)
         norm_args = tuple(_canonicalize_raw(a) for a in node[2:])
         return ("call", norm_fn, *norm_args)
 
@@ -174,6 +356,110 @@ def _var_blind_key(node: Any) -> str:
     return f"{tag}({','.join(_var_blind_key(c) for c in node[1:])})"
 
 
+def _extract_linear_terms(node: tuple) -> tuple[dict[tuple, int], float] | None:
+    """Decompose an add/sub expression into ({atom: coeff}, constant) if linear."""
+    tag = node[0]
+    if _is_numeric_lit(node):
+        return ({}, float(node[2]))
+    if tag == "add" and len(node) == 3:
+        l_dec = _extract_linear_terms(node[1])
+        r_dec = _extract_linear_terms(node[2])
+        if l_dec is None or r_dec is None:
+            return None
+        terms = dict(l_dec[0])
+        for k, v in r_dec[0].items():
+            nv = terms.get(k, 0) + v
+            if nv == 0:
+                terms.pop(k, None)
+            else:
+                terms[k] = nv
+        return (terms, l_dec[1] + r_dec[1])
+    if tag == "sub" and len(node) == 3:
+        l_dec = _extract_linear_terms(node[1])
+        r_dec = _extract_linear_terms(node[2])
+        if l_dec is None or r_dec is None:
+            return None
+        terms = dict(l_dec[0])
+        for k, v in r_dec[0].items():
+            nv = terms.get(k, 0) - v
+            if nv == 0:
+                terms.pop(k, None)
+            else:
+                terms[k] = nv
+        return (terms, l_dec[1] - r_dec[1])
+    return ({node: 1}, 0.0)
+
+
+def _canonicalize_linear_cmp(op: str, left: tuple, right: tuple) -> tuple | None:
+    """Reduce linear arithmetic comparisons:
+    - `x - 10 >= 0` -> `x >= 10`
+    - `x + 5 >= 15` -> `x >= 10`
+    - `a - b >= 0`  -> `a >= b`
+    - `a >= b + 10` -> `sub(a, b) >= 10` (matches `a - b >= 10`)
+    """
+    if left[0] not in ("add", "sub") and right[0] not in ("add", "sub"):
+        return None
+    l_dec = _extract_linear_terms(left)
+    r_dec = _extract_linear_terms(right)
+    if l_dec is None or r_dec is None:
+        return None
+    # Move all variable terms to LHS and constant to RHS: sum(coeff * atom) <op> rhs_const
+    terms = dict(l_dec[0])
+    for k, v in r_dec[0].items():
+        nv = terms.get(k, 0) - v
+        if nv == 0:
+            terms.pop(k, None)
+        else:
+            terms[k] = nv
+    rhs_const = r_dec[1] - l_dec[1]
+
+    # Pure constant comparison (e.g. x - x >= 0 -> 0 >= 0 -> True)
+    if not terms:
+        if op == "==":
+            return _make_lit(0.0 == rhs_const)
+        if op == "!=":
+            return _make_lit(0.0 != rhs_const)
+        if op == "<":
+            return _make_lit(0.0 < rhs_const)
+        if op == "<=":
+            return _make_lit(0.0 <= rhs_const)
+        if op == ">":
+            return _make_lit(0.0 > rhs_const)
+        if op == ">=":
+            return _make_lit(0.0 >= rhs_const)
+        return None
+
+    # Single atom with unit coefficient: `±x <op> c`
+    if len(terms) == 1:
+        atom, coeff = next(iter(terms.items()))
+        if coeff == 1:
+            return ("cmp", op, atom, _make_lit(rhs_const))
+        if coeff == -1:
+            return ("cmp", _FLIP_CMP[op], atom, _make_lit(-rhs_const))
+
+    # Two atoms with opposite unit coefficients: `a - b <op> c`
+    if len(terms) == 2:
+        items = list(terms.items())
+        (a1, c1), (a2, c2) = items[0], items[1]
+        if c1 == 1 and c2 == -1:
+            pos, neg = a1, a2
+        elif c1 == -1 and c2 == 1:
+            pos, neg = a2, a1
+        else:
+            return None
+        if rhs_const == 0.0:
+            # `a - b >= 0` -> `a >= b` (oriented canonically)
+            if _var_blind_key(pos) > _var_blind_key(neg):
+                return ("cmp", _FLIP_CMP[op], neg, pos)
+            return ("cmp", op, pos, neg)
+        # Canonicalize sign of `pos - neg` by structural key
+        if _var_blind_key(pos) > _var_blind_key(neg):
+            return ("cmp", _FLIP_CMP[op], ("sub", neg, pos), _make_lit(-rhs_const))
+        return ("cmp", op, ("sub", pos, neg), _make_lit(rhs_const))
+
+    return None
+
+
 def _orient_comparisons(node: tuple) -> tuple:
     tag = node[0]
     if tag in ("var", "lit", "opaque"):
@@ -183,12 +469,19 @@ def _orient_comparisons(node: tuple) -> tuple:
     if tag == "call":
         fn = node[1] if isinstance(node[1], str) else _orient_comparisons(node[1])
         return ("call", fn, *(_orient_comparisons(a) for a in node[2:]))
+    if tag == "keyword":
+        return ("keyword", node[1], _orient_comparisons(node[2]))
+    if tag in ("add", "sub"):
+        return (tag, _orient_comparisons(node[1]), _orient_comparisons(node[2]))
     if tag == "not":
         return ("not", _orient_comparisons(node[1]))
     if tag in ("and", "or"):
         return (tag, *(_orient_comparisons(c) for c in node[1:]))
     if tag == "cmp":
         op, left, right = node[1], _orient_comparisons(node[2]), _orient_comparisons(node[3])
+        lin = _canonicalize_linear_cmp(op, left, right)
+        if lin is not None:
+            return lin
         if _is_lit(left) and not _is_lit(right):
             return ("cmp", _FLIP_CMP[op], right, left)
         if not _is_lit(left) and not _is_lit(right):
@@ -378,6 +671,8 @@ def _accesses_member_of(node: tuple, target: tuple) -> bool:
         return _accesses_member_of(node[1], target)
     if tag == "call":
         fn = node[1]
+        if isinstance(fn, str) and fn in _LENGTH_CALLS and any(a == target for a in node[2:]):
+            return True
         if isinstance(fn, tuple) and _accesses_member_of(fn, target):
             return True
         return any(_accesses_member_of(a, target) for a in node[2:])
@@ -385,8 +680,39 @@ def _accesses_member_of(node: tuple, target: tuple) -> bool:
         return _accesses_member_of(node[1], target)
     if tag in ("and", "or"):
         return any(_accesses_member_of(c, target) for c in node[1:])
+    if tag == "keyword":
+        return _accesses_member_of(node[2], target)
+    if tag in ("add", "sub"):
+        return _accesses_member_of(node[1], target) or _accesses_member_of(node[2], target)
     if tag == "cmp":
         return _accesses_member_of(node[2], target) or _accesses_member_of(node[3], target)
+    return False
+
+
+def has_domain_anchor(node: tuple) -> bool:
+    """Return True if `node` references at least one domain symbol (attribute, call,
+    or non-null/non-bool literal).
+
+    Filters generic boilerplate like `if a is None and b is None:` or `if not a and not b:`
+    that otherwise floods real codebases with false positives after variable alpha-renaming.
+    """
+    if not node:
+        return False
+    tag = node[0]
+    if tag in ("attr", "call", "sym", "opaque"):
+        return True
+    if tag == "keyword":
+        return has_domain_anchor(node[2])
+    if tag == "lit":
+        return node[1] in ("int", "float", "str")
+    if tag == "not":
+        return has_domain_anchor(node[1])
+    if tag in ("and", "or"):
+        return any(has_domain_anchor(c) for c in node[1:])
+    if tag in ("add", "sub"):
+        return has_domain_anchor(node[1]) or has_domain_anchor(node[2])
+    if tag == "cmp":
+        return has_domain_anchor(node[2]) or has_domain_anchor(node[3])
     return False
 
 
@@ -422,6 +748,10 @@ def render_tree(node: tuple, *, human: bool = False) -> str:
     tag = node[0]
     if tag == "var":
         return str(node[1])
+    if tag == "sym":
+        return str(node[1])
+    if tag == "keyword":
+        return f"{node[1]}={render_tree(node[2], human=human)}"
     if tag == "attr":
         base = render_tree(node[1], human=human)
         if human and _is_var(node[1]) and str(node[1][1]).startswith("$"):
@@ -452,6 +782,9 @@ def render_tree(node: tuple, *, human: bool = False) -> str:
         return sep.join(parts)
     if tag == "cmp":
         return f"{render_tree(node[2], human=human)} {node[1]} {render_tree(node[3], human=human)}"
+    if tag in ("add", "sub"):
+        sym = "+" if tag == "add" else "-"
+        return f"({render_tree(node[1], human=human)} {sym} {render_tree(node[2], human=human)})"
     if tag == "call":
         fn = node[1] if isinstance(node[1], str) else render_tree(node[1], human=human)
         args = ", ".join(render_tree(a, human=human) for a in node[2:])
@@ -475,9 +808,11 @@ def _collect_vars(node: tuple, out: set[str]) -> None:
     elif tag in ("and", "or"):
         for c in node[1:]:
             _collect_vars(c, out)
-    elif tag == "cmp":
+    elif tag == "keyword":
         _collect_vars(node[2], out)
-        _collect_vars(node[3], out)
+    elif tag in ("cmp", "add", "sub"):
+        _collect_vars(node[1] if tag != "cmp" else node[2], out)
+        _collect_vars(node[2] if tag != "cmp" else node[3], out)
 
 
 def _var_contexts(node: tuple, target: str, path: str, acc: list[str]) -> None:
@@ -498,6 +833,11 @@ def _var_contexts(node: tuple, target: str, path: str, acc: list[str]) -> None:
     elif tag in ("and", "or"):
         for c in node[1:]:
             _var_contexts(c, target, f"{path}.{tag}", acc)
+    elif tag == "keyword":
+        _var_contexts(node[2], target, f"{path}.kw({node[1]})", acc)
+    elif tag in ("add", "sub"):
+        _var_contexts(node[1], target, f"{path}.{tag}L", acc)
+        _var_contexts(node[2], target, f"{path}.{tag}R", acc)
     elif tag == "cmp":
         _var_contexts(node[2], target, f"{path}.cmpL({node[1]},{_var_blind_key(node[3])})", acc)
         _var_contexts(node[3], target, f"{path}.cmpR({node[1]},{_var_blind_key(node[2])})", acc)
@@ -512,6 +852,10 @@ def _rename_and_sort(node: tuple, mapping: dict[str, str]) -> tuple:
     if tag == "call":
         fn = node[1] if isinstance(node[1], str) else _rename_and_sort(node[1], mapping)
         return ("call", fn, *(_rename_and_sort(a, mapping) for a in node[2:]))
+    if tag == "keyword":
+        return ("keyword", node[1], _rename_and_sort(node[2], mapping))
+    if tag in ("add", "sub"):
+        return (tag, _rename_and_sort(node[1], mapping), _rename_and_sort(node[2], mapping))
     if tag == "not":
         return ("not", _rename_and_sort(node[1], mapping))
     if tag == "cmp":
@@ -529,8 +873,20 @@ def _rename_and_sort(node: tuple, mapping: dict[str, str]) -> tuple:
     return node
 
 
-def _canonicalize_vars_and_sort(node: tuple) -> tuple:
-    """Order-independent canonical alpha-renaming ($0, $1, ...) and operand sorting."""
+_RECEIVER_NAMES = frozenset({"self", "this"})
+
+
+def _canonicalize_vars_and_sort(
+    node: tuple,
+    receiver_vars: frozenset[str] = frozenset(),
+) -> tuple:
+    """Order-independent canonical alpha-renaming ($0, $1, ...) and operand sorting.
+
+    When 2+ distinct local variables appear and one is a method receiver (`self`/`this`),
+    pin it to `$self` so opposite binary comparators (`self.x && !other.x` vs
+    `other.x && !self.x`) are never falsely merged (A7). Single-variable rules still
+    normalize to `$0` so `self.ready && !self.hold` matches `order.ready && !order.hold`.
+    """
     found: set[str] = set()
     _collect_vars(node, found)
     if not found:
@@ -540,8 +896,23 @@ def _canonicalize_vars_and_sort(node: tuple) -> tuple:
         only = next(iter(found))
         return _rename_and_sort(node, {only: "$0"})
 
-    sig_groups: dict[tuple[str, ...], list[str]] = {}
+    pinned: dict[str, str] = {}
+    free_vars: list[str] = []
     for var_name in sorted(found):
+        if var_name in receiver_vars:
+            pinned[var_name] = "$self"
+        else:
+            free_vars.append(var_name)
+
+    if not free_vars:
+        return _rename_and_sort(node, pinned)
+
+    if len(free_vars) == 1:
+        mapping = {**pinned, free_vars[0]: "$0"}
+        return _rename_and_sort(node, mapping)
+
+    sig_groups: dict[tuple[str, ...], list[str]] = {}
+    for var_name in free_vars:
         ctx: list[str] = []
         _var_contexts(node, var_name, "", ctx)
         sig = tuple(sorted(ctx))
@@ -550,10 +921,10 @@ def _canonicalize_vars_and_sort(node: tuple) -> tuple:
     ordered_groups = [sig_groups[sig] for sig in sorted(sig_groups)]
 
     if all(len(g) == 1 for g in ordered_groups):
-        mapping = {g[0]: f"${idx}" for idx, g in enumerate(ordered_groups)}
+        mapping = {**pinned, **{g[0]: f"${idx}" for idx, g in enumerate(ordered_groups)}}
         return _rename_and_sort(node, mapping)
 
-    if len(found) <= 4:
+    if len(free_vars) <= 4:
         best_tree: tuple | None = None
         best_str: str | None = None
 
@@ -573,11 +944,11 @@ def _canonicalize_vars_and_sort(node: tuple) -> tuple:
                     next_map[var_name] = f"${slot + offset}"
                 _search(group_idx + 1, slot + len(grp), next_map)
 
-        _search(0, 0, {})
+        _search(0, 0, dict(pinned))
         assert best_tree is not None
         return best_tree
 
-    mapping: dict[str, str] = {}
+    mapping = dict(pinned)
     slot = 0
     for grp in ordered_groups:
         for var_name in sorted(grp):
@@ -598,7 +969,12 @@ def count_terms(node: tuple) -> int:
     return 1
 
 
-def normalize_tree(tree: tuple, *, form: str = "accept") -> tuple:
+def normalize_tree(
+    tree: tuple,
+    *,
+    form: str = "accept",
+    bindings: tuple[tuple[str, str], ...] = (),
+) -> tuple:
     """Normalize a raw condition tuple tree into canonical algebraic NNF form."""
     if not tree:
         return ()
@@ -611,10 +987,13 @@ def normalize_tree(tree: tuple, *, form: str = "accept") -> tuple:
     node = _simplify_boolean(node)
     node = _drop_existence_checks(node)
     node = _simplify_boolean(node)
-    node = _canonicalize_vars_and_sort(node)
+    receiver_vars = frozenset(
+        placeholder for placeholder, local_name in bindings if local_name in _RECEIVER_NAMES
+    ) | _RECEIVER_NAMES
+    node = _canonicalize_vars_and_sort(node, receiver_vars=receiver_vars)
     return node
 
 
 def normalize(fragment: Fragment) -> tuple:
     """Canonical form: placeholders for local names, sorted operands. Stage 1 (A1)."""
-    return normalize_tree(fragment.tree, form=fragment.form)
+    return normalize_tree(fragment.tree, form=fragment.form, bindings=fragment.bindings)
