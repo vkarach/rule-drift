@@ -27,7 +27,7 @@ def main(argv: list[str] | None = None) -> int:
             raise FileNotFoundError(args.path)
         cfg = config_mod.load(args.path, args.config)
         cache = None if args.no_cache or args.verify_repro else Cache(project_dir(args.path), cfg)
-        report = pipeline.run(args.path, cfg, args.base, cache)
+        report = pipeline.run(args.path, cfg, args.base, cache, on_unreadable=_cannot_read)
         if cache:
             _save(cache)
         report_file = args.out / "report.json"
@@ -38,10 +38,14 @@ def main(argv: list[str] | None = None) -> int:
             digest = repro.verify(report_file.read_bytes(), _rerun_args(args))
             text += f"reproducible: report.json sha256 {digest}\n"
         sys.stdout.write(text)
-        return risk.exit_code(report.risk, cfg.fail_on)
+        return 2 if report.unreadable else risk.exit_code(report.risk, cfg.fail_on)
     except Exception as exc:  # exit code 2 = tool error
         print(f"ruledrift: error: {exc}", file=sys.stderr)
         return 2
+
+
+def _cannot_read(path: str, exc: OSError) -> None:
+    print(f"ruledrift: error: cannot read {path}: {exc.strerror}", file=sys.stderr)
 
 
 def _save(cache: Cache) -> None:

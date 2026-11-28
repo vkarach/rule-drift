@@ -105,6 +105,7 @@ JSON-serializable.
 
 **Report** (`report.json`, source for HTML, SARIF and agent output): tool version,
 config hash, input hash, overall risk, findings, files skipped or partially parsed,
+paths that could not be read,
 experiment result (target, added attribute, edits required, both unified diffs,
 results per path and of the existing tests).
 
@@ -120,6 +121,8 @@ ruledrift compare <path_a> <path_b> [--experiment] [--verify-repro] [--out <dir>
 - `--verify-repro` runs twice without the cache, compares `report.json` and prints its
   SHA-256, also shown in HTML
 - exit code of `check`: `0` below the threshold, `1` at or above it, `2` tool error or hash mismatch
+- a file or folder that cannot be read does not stop the check: the rest is analysed,
+  every such path is listed and the exit code is `2`
 - exit code of `compare`: `0`, or `2` on tool error or hash mismatch
 
 **Config** (`ruledrift.toml`): include and exclude patterns, minimum terms,

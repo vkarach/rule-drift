@@ -9,17 +9,33 @@ from .config import Config
 from .model import Finding, Fragment, Report
 from .normalize import normalize, render_tree
 from .parsing import EXTENSIONS, parse
-from .source import discover, project_dir, select
+from .source import OnError, discover, project_dir, select
 
 
-def run(root: Path, config: Config, base: str | None = None, cache: Cache | None = None) -> Report:
+def run(
+    root: Path,
+    config: Config,
+    base: str | None = None,
+    cache: Cache | None = None,
+    on_unreadable: OnError = lambda path, exc: None,
+) -> Report:
     folder = project_dir(root)
     commit = changes.resolve(folder, base) if base else ""
     digest = hashlib.sha256()
     fragments: list[Fragment] = []
     skipped: list[str] = []
-    for rel, path in discover(root, config.include, config.exclude):
-        source = path.read_bytes()
+    unreadable: list[str] = []
+
+    def cannot_read(rel: str, exc: OSError) -> None:
+        unreadable.append(rel)
+        on_unreadable(rel, exc)
+
+    for rel, path in discover(root, config.include, config.exclude, cannot_read):
+        try:
+            source = path.read_bytes()
+        except OSError as exc:
+            cannot_read(rel, exc)
+            continue
         content = hashlib.sha256(source)
         digest.update(rel.encode() + b"\0" + content.digest())
         cached = cache.get(rel, content.hexdigest()) if cache else None
@@ -31,8 +47,8 @@ def run(root: Path, config: Config, base: str | None = None, cache: Cache | None
             skipped.append(rel)
     findings = detect.detect(fragments, config.min_terms, ignored_ids=frozenset(config.ignore))
     if commit:
-        changed = changes.changed_lines(folder, commit)
-        findings = _against_base(findings, changed, _base_fragments(root, config, commit))
+        changed = changes.changed_lines(folder, commit, skip=unreadable)
+        findings = _against_base(findings, changed, _base_fragments(root, config, commit, unreadable))
     return Report(
         tool_version=__version__,
         config_hash=config.digest(),
@@ -40,6 +56,7 @@ def run(root: Path, config: Config, base: str | None = None, cache: Cache | None
         risk=risk.overall(findings, introduced_only=bool(commit)),
         findings=findings,
         skipped=skipped,
+        unreadable=sorted(unreadable),
         base=commit,
     )
 
@@ -49,14 +66,21 @@ def _extract(language: str, file: str, source: bytes) -> tuple[list[Fragment], b
     return adapters.extract(language, file, tree, source), tree.root_node.has_error
 
 
-def _base_fragments(root: Path, config: Config, commit: str) -> list[Fragment]:
+def _base_fragments(root: Path, config: Config, commit: str, unreadable: list[str]) -> list[Fragment]:
     def scanned(paths):
         if root.is_file():
-            return [path for path in paths if path == root.name]
-        return select(paths, config.include, config.exclude)
+            wanted = [path for path in paths if path == root.name]
+        else:
+            wanted = select(paths, config.include, config.exclude)
+        # both sides must cover the same files, or copy counts cannot be compared
+        return [path for path in wanted if not any(_within(path, skipped) for skipped in unreadable)]
 
     files = changes.files_at(project_dir(root), commit, scanned)
     return [f for rel, source in files for f in _extract(EXTENSIONS[Path(rel).suffix], rel, source)[0]]
+
+
+def _within(path: str, skipped: str) -> bool:
+    return path == skipped or (skipped.endswith("/") and path.startswith(skipped))
 
 
 def _against_base(findings: list[Finding], changed: changes.Changes, base: list[Fragment]) -> list[Finding]:
