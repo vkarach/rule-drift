@@ -4,8 +4,8 @@ Draft for team review. Edit this file in the `docs/plan` branch, then merge into
 
 ## Goal
 
-A reproducible check for AI-generated code that finds one business rule defined in
-several places, shows where the copies already differ, rates the risk with
+A reproducible check for AI-generated code that finds one business rule (a condition)
+defined in several places, shows where the copies already differ, rates the risk with
 `file:line` evidence, and demonstrates what a single change leaves behind.
 
 ## Judging fit
@@ -14,7 +14,7 @@ several places, shows where the copies already differ, rates the risk with
 |---|---|---|
 | 40 | Risk assessment | single rule vs copies vs drifted copies, side-by-side `compare` |
 | 30 | Reproducibility | static core, pinned versions, `--verify-repro` |
-| 20 | Evidence | locations, snippets, differences, PASS/FAIL per path |
+| 20 | Evidence | locations, snippets, differences, PASS/FAIL per path, unified diffs |
 | 10 | Usability | one command, HTML report, SARIF for VS Code |
 
 ## Scope
@@ -22,7 +22,7 @@ several places, shows where the copies already differ, rates the risk with
 | Phase | Content | Starts when |
 |---|---|---|
 | 1. Static analyzer | duplicates, drift, risk, report, compare | immediately, mandatory |
-| 2. Change experiment | add a requirement in one place, see which paths follow | phase 1 passes all acceptance cases |
+| 2. Change experiment | add a requirement in one copy, then in all copies, see which paths follow | phase 1 passes all acceptance cases |
 | 3. AI advisor | explain findings, suggest a refactor, draft experiment inputs | phase 2 is done or dropped |
 
 Not doing:
@@ -58,7 +58,7 @@ Exports and nesting need no special handling: adapters walk the whole tree of ev
 ```
 input -> parse -> adapters -> normalize -> detect -> impact -> risk -> report
          (tree-sitter)  (Fragment)                  (Finding)
-                       phase 2: edit one place -> run tests per path -> report
+         phase 2: patch one copy -> probe paths -> patch all copies -> probe and retest
 ```
 
 ## Layout
@@ -85,9 +85,11 @@ Defined in `model.py` first. Everyone codes against them.
 | `language` | `python`, `javascript`, `typescript` |
 | `file` | path relative to the project, forward slashes |
 | `start_line`, `end_line` | source location |
-| `kind` | `condition` or `block` |
+| `span` | source range of the condition used for patching, the last one for merged guards |
+| `form` | `accept` or `reject` |
 | `symbol` | enclosing function or key, may be empty |
-| `tree` | language-neutral expression or statement tree |
+| `tree` | language-neutral condition tree with name placeholders |
+| `bindings` | local name behind each placeholder |
 
 **Finding** (detect -> risk -> report)
 
@@ -103,7 +105,8 @@ Defined in `model.py` first. Everyone codes against them.
 
 **Report** (`report.json`, source for HTML and SARIF): tool version, config hash,
 input revisions, overall risk, findings, files skipped or partially parsed,
-experiment result (target, added term, edits required, result per path).
+experiment result (target, added attribute, edits required, both unified diffs,
+results per path and of the existing tests).
 
 **CLI**
 
@@ -130,9 +133,12 @@ Normalization:
 - order of `and` / `or` operands does not matter
 - double negation and De Morgan forms are equal
 - consecutive guard `if`s with the same outcome are merged into one condition
-- a guard that rejects (returns false or raises) is compared as the negated accept condition
-- a condition counts from 2 terms (configurable, applied after merging), to avoid noise
-- conditions come first, then repeated statement blocks
+- reject outcomes are exactly: `return false`, `return False`, `return null`,
+  `return None`, `throw`, `raise`
+- a rejecting guard is compared as the negated accept condition
+- an existence check (`x`, `x != null`, `x is not None`) followed by `x.attr` in the
+  same rule is dropped before comparing and counting
+- a condition counts from 2 terms (configurable, applied last), to avoid noise
 
 Risk:
 
@@ -141,7 +147,7 @@ Risk:
 | no copies | LOW |
 | identical copies | MEDIUM |
 | copies sharing 2+ terms, one has an extra term | HIGH |
-| copies of 2+ terms differing only in one comparison operator or number | HIGH |
+| copies of 2+ terms differing in one comparison on the same operand (operator, literal or both) | HIGH |
 
 Overall risk is the highest one. With `--base`, only findings that touch changed
 lines affect the verdict, older ones are listed separately.
@@ -151,7 +157,7 @@ LF line endings (`.gitattributes`), pinned dependencies.
 
 ## Acceptance cases
 
-Phase 1 is done when all of these pass as tests. Cases 1, 2, 4-6 and 8-10 pass on
+Phase 1 is done when all of these pass as tests. Cases 1, 2, 4-6, 8-10 and 13 pass on
 Python at hour 8. All cases pass at hour 12 on Python and JavaScript, case 6 on
 Python only.
 
@@ -169,6 +175,7 @@ Python only.
 | 10 | two guard `if`s and `ready && !hold` | one group, MEDIUM |
 | 11 | `paid && amount > 0` and `paid && amount >= 1` | HIGH, shows the comparison |
 | 12 | `compare` patch A and patch B | LOW with no copies vs MEDIUM with 3 copies and 3 edits |
+| 13 | `user && user.active` repeated twice | not reported, LOW |
 
 Skip `node_modules`, virtual environments and build output by default.
 
@@ -179,7 +186,9 @@ Shows what happens when a requirement changes: "no dispatch without a label".
 Inputs in `experiment.toml`, saved with the project and reviewed by a person:
 
 - target: the one place to edit (file and symbol)
-- term to add, for example `o.label`
+- attribute to require, for example `attribute = "label"`; the patcher takes the local
+  object name from the `bindings` of each copy and negates the term for reject guards;
+  no candidate object, or more than one, is an `error`
 - test command for the existing tests
 - one probe test command per path (portal, API, batch), separate from the existing tests
 - timeout, set generously
@@ -188,8 +197,14 @@ Steps, in a temporary copy of the project (the original is never modified):
 
 1. existing tests pass twice
 2. every probe fails before the change
-3. add the term to the target only
-4. run every probe again
+3. patch the target only
+4. run every probe again: shows which paths one edit misses
+5. patch every copy in the group containing the target, then run every probe and the
+   existing tests: shows that these edits are enough for the probed paths and that
+   existing tests still pass
+
+Both patches are saved as unified diffs. A failing existing test is reported as a
+result, so demo tests give valid orders the new attribute from the start.
 
 Result per path: `PASS` (follows the new requirement), `FAIL` (keeps the old
 behavior) or `error` (timeout or crash, never counted as PASS or FAIL).
@@ -200,16 +215,17 @@ Without `experiment.toml` the report says the experiment was not run.
 
 | Case | Input | Expected |
 |---|---|---|
-| E1 | patch A, edit `canDispatch` | PASS, PASS, PASS, 1 edit required |
-| E2 | patch B, edit `portal` | PASS, FAIL, FAIL, 3 edits required |
+| E1 | patch A, target `canDispatch` | one edit: all PASS, 1 edit required |
+| E2 | patch B, target `portal` | one edit: PASS, FAIL, FAIL; 3 edits: all PASS, existing tests pass |
 | E3 | probe exceeds the timeout | `error` |
+| E4 | copies using `order`, `req` and `job` | each patched with its own name |
 
 ## Team
 
 | Dev | Owns | Name |
 |---|---|---|
 | A | `model.py`, `normalize.py`, `detect.py` | |
-| B | `parsing.py`, adapters: Python, then JavaScript from hour 5 | |
+| B | `parsing.py`, adapters: Python, then JavaScript from hour 5, then a second realistic demo project | |
 | C | `cli.py`, `config.py`, `source.py`, `risk.py`, then experiment | |
 | D | reports and compare view, `examples/` with probes, Docker, README, slides | |
 
@@ -248,6 +264,7 @@ to confirm it misses the short copies.
 
 ## Later ideas
 
+- duplicated statement blocks, beyond conditions
 - mutator: break a found copy and check whether existing tests notice
 - Z3: formal equivalence and counterexamples, needs a new dependency, translation
   of trees into formulas and type assumptions the syntax does not give
