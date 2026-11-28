@@ -22,7 +22,7 @@ from . import risk as risk_mod
 from .hints import build_hint
 from .model import RISK_ORDER, Finding, Fragment
 from .normalize import count_terms, has_domain_anchor, normalize, render_tree
-from .prover import SemanticFingerprint, semantic_compare, semantic_fingerprint
+from .prover import SemanticFingerprint, _is_num_lit, semantic_compare, semantic_fingerprint
 
 
 @dataclass(frozen=True)
@@ -80,10 +80,6 @@ def _conjunctive_terms(tree: tuple) -> frozenset[tuple]:
     return frozenset((tree,))
 
 
-def _is_numeric_lit(node: tuple) -> bool:
-    return len(node) == 3 and node[0] == "lit" and node[1] in ("int", "float")
-
-
 def _eval_cmp(op: str, x: float, rhs: float) -> bool:
     if op == "==":
         return x == rhs
@@ -106,7 +102,7 @@ def _fmt_num(val: float) -> str:
 
 def _numeric_counterexample(c1: tuple, c2: tuple) -> str | None:
     """Deterministically find a clean numeric witness showing exact divergence direction."""
-    if not (_is_numeric_lit(c1[3]) and _is_numeric_lit(c2[3])):
+    if not (_is_num_lit(c1[3]) and _is_num_lit(c2[3])):
         return None
     v1 = float(c1[3][2])
     v2 = float(c2[3][2])

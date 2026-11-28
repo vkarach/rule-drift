@@ -129,3 +129,37 @@ def test_quine_mccluskey_exact_differential_formula_on_vip_and_boundary_bugs():
     sem_enum = semantic_compare(normalize(_frag("p.py", 1, "p", r1)), normalize(_frag("b.py", 1, "b", r2)))
     assert sem_enum is not None
     assert sem_enum.diff_formula == "active && region == 'DE'"
+
+
+def test_dev_b_expr_container_in_membership_dogfood_regression():
+    # Exact tuple Dev B's Python adapter emits for `x in ("int", "float")` vs `x in ("str", "null")`!
+    num_lit = (
+        "and",
+        ("compare", ("call", ("name", "len"), "$0"), "==", ("literal", "integer", "3")),
+        ("compare", ("expr", "node[0]"), "==", ("literal", "string", "lit")),
+        ("compare", ("expr", "node[1]"), "in", ("expr", '("int", "float")')),
+    )
+    eq_lit = (
+        "and",
+        ("compare", ("call", ("name", "len"), "$0"), "==", ("literal", "integer", "3")),
+        ("compare", ("expr", "node[0]"), "==", ("literal", "string", "lit")),
+        ("compare", ("expr", "node[1]"), "in", ("expr", '("str", "null")')),
+    )
+    # Disjoint string sets MUST NOT be grouped as duplicates or drift!
+    assert detect([_frag("a.py", 1, "_is_num_lit", num_lit), _frag("b.py", 1, "_is_eq_lit", eq_lit)]) == []
+
+    # Real Python `active and region in ("SK", "CZ", "DE")` parsed by Dev B's adapter!
+    roam_full = (
+        "and",
+        ("attr", "$0", "active"),
+        ("compare", ("attr", "$0", "region"), "in", ("expr", '("SK", "CZ", "DE")')),
+    )
+    roam_miss = (
+        "and",
+        ("attr", "$0", "active"),
+        ("compare", ("attr", "$0", "region"), "in", ("expr", '["SK", "CZ"]')),
+    )
+    drift = detect([_frag("web.py", 1, "web", roam_full), _frag("batch.py", 1, "batch", roam_miss)])
+    assert len(drift) == 1
+    assert drift[0].rule == "RD002"
+    assert "diverges when (active && region == 'DE')" in drift[0].difference[0]

@@ -19,6 +19,7 @@ Mathematical & algebraic canonicalization passes (all 100% deterministic):
 
 from __future__ import annotations
 
+from ast import literal_eval
 from itertools import permutations
 from typing import Any
 
@@ -224,17 +225,47 @@ def _canonicalize_raw(node: Any) -> tuple:
     if tag in ("in", "not_in") and len(node) >= 3:
         target = _canonicalize_raw(node[1])
         raw_vals = node[2:]
+        # If Dev B's adapter emitted ("expr", '["SK", "CZ"]') or ("expr", '("int", "float")')
+        # for a constant container in Python `x in (...)`, parse constant primitive elements safely.
+        if (
+            len(raw_vals) == 1
+            and isinstance(raw_vals[0], tuple)
+            and len(raw_vals[0]) == 2
+            and raw_vals[0][0] in ("expr", "opaque")
+        ):
+            raw_container_text = str(raw_vals[0][1])
+            parsed_elems: list[tuple] | None = None
+            try:
+                val = literal_eval(raw_container_text)
+                if isinstance(val, (tuple, list, set, frozenset)) and all(
+                    v is None or isinstance(v, (bool, int, float, str)) for v in val
+                ):
+                    parsed_elems = [_make_lit(v) for v in val]
+            except (SyntaxError, ValueError):
+                parsed_elems = None
+            if parsed_elems is not None:
+                if not parsed_elems:
+                    return _make_lit(tag == "not_in")
+                eqs = tuple(("cmp", "==", target, elem) for elem in parsed_elems)
+                disj: tuple = eqs[0] if len(eqs) == 1 else ("or", *eqs)
+                return ("not", disj) if tag == "not_in" else disj
+            # Non-literal dynamic membership container (e.g. `x in allowed_regions`)
+            return (tag, target, ("opaque", raw_container_text))
+
+        _EXPR_TAGS = frozenset({
+            "lit", "literal", "const", "num", "str", "bool",
+            "var", "attr", "call", "name", "sym", "expr", "opaque",
+        })
         if len(raw_vals) == 1 and isinstance(raw_vals[0], (tuple, list)):
             inner = raw_vals[0]
             if isinstance(inner, list) or (
-                isinstance(inner, tuple)
-                and (not inner or inner[0] not in ("lit", "literal", "const", "num", "str", "bool", "var", "attr", "call", "name"))
+                isinstance(inner, tuple) and (not inner or inner[0] not in _EXPR_TAGS)
             ):
                 raw_vals = tuple(inner)
         if not raw_vals:
             return _make_lit(tag == "not_in")
         eqs = tuple(("cmp", "==", target, _canonicalize_raw(v)) for v in raw_vals)
-        disj: tuple = eqs[0] if len(eqs) == 1 else ("or", *eqs)
+        disj = eqs[0] if len(eqs) == 1 else ("or", *eqs)
         return ("not", disj) if tag == "not_in" else disj
 
     if tag in ("+", "add", "-", "sub") and len(node) == 3:
