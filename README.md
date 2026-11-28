@@ -189,3 +189,21 @@ A snippet for `AGENTS.md` and a pre-commit hook: [docs/agent-integration.md](doc
 | Serhii Zarichnyi | parsing and language adapters |
 | Valentyn Karachevtsev | CLI, config, cache, risk, Docker |
 | Vsevolod Kutinov | reports, compare, agent output, examples |
+
+## Test coverage and CRAP scores
+
+From the repository root, run:
+
+```sh
+uv run --locked --group metrics tools/crap_report.py
+```
+
+The command runs the existing pytest suite and measures branch coverage for
+`src/ruledrift`. After the tests pass, Crapper prints functions in descending
+CRAP score, combining cyclomatic complexity and coverage to help prioritize
+regression tests.
+
+- `target/coverage/python/coverage.json` lists missing lines and branch
+  transitions from coverage.py.
+- `target/coverage/python/lcov.info` supplies coverage data to Crapper.
+- `.metrics/crap.edn` contains the CRAP scores.
