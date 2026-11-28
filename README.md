@@ -121,7 +121,7 @@ the time or the machine. The same code, rules and tool version give the same `re
 ```
 $ ruledrift check examples/patch_b --verify-repro
 ...
-reproducible: report.json sha256 5b6b08242259b65db870ad5eb938987f698d2c367c0b61c0db9a493b5bfe0b94
+reproducible: report.json sha256 dbcccd070dc21a305b83a46df7afb2afdb16693a84c82245f4cb8e9f451be77c
 ```
 
 Dependencies are pinned in `uv.lock`; the Docker image pins its base images by digest:
