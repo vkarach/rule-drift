@@ -20,15 +20,15 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if not args.path.exists():
             raise FileNotFoundError(args.path)
-        cfg = config_mod.load(args.config or args.path / "ruledrift.toml")
+        cfg = config_mod.load(args.path, args.config)
         report = pipeline.run(args.path, cfg)
         args.out.mkdir(parents=True, exist_ok=True)
         (args.out / "report.json").write_text(to_json(report), encoding="utf-8", newline="\n")
+        sys.stdout.write(to_text(report))
+        return risk.exit_code(report.risk, cfg.fail_on)
     except Exception as exc:  # exit code 2 = tool error
         print(f"ruledrift: error: {exc}", file=sys.stderr)
         return 2
-    sys.stdout.write(to_text(report))
-    return risk.exit_code(report.risk, cfg.fail_on)
 
 
 if __name__ == "__main__":
