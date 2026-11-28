@@ -157,33 +157,46 @@ def _pair_drift(
             return ("extra_term", f"extra/missing term: {added}")
 
     # Drift A4: copies of 2+ terms differing in one comparison on the same operand
+    # (supports both literal bounds `amount > 0 vs >= 1` AND relational `balance >= total vs > total`)
     if len(t1) == len(t2) and len(t1) >= 2 and len(only1) == 1 and len(only2) == 1:
         e1 = next(iter(only1))
         e2 = next(iter(only2))
-        if (
-            e1[0] == "cmp"
-            and e2[0] == "cmp"
-            and e1[2] == e2[2]
-            and e1[3][0] == "lit"
-            and e2[3][0] == "lit"
-            and (e1[1] != e2[1] or e1[3] != e2[3])
-        ):
-            s1, s2 = sorted((render_tree(e1, human=True), render_tree(e2, human=True)))
-            ordered_e1, ordered_e2 = (
-                (e1, e2) if render_tree(e1, human=True) <= render_tree(e2, human=True) else (e2, e1)
-            )
-            witness = _numeric_counterexample(ordered_e1, ordered_e2)
-            if witness is not None:
-                return ("comparison", f"comparison differs: {s1} vs {s2} (e.g. {witness})")
-            return ("comparison", f"comparison differs: {s1} vs {s2}")
+        if e1[0] == "cmp" and e2[0] == "cmp" and e1[2] == e2[2]:
+            literal_cmp = e1[3][0] == "lit" and e2[3][0] == "lit" and (e1[1] != e2[1] or e1[3] != e2[3])
+            relational_cmp = e1[3] == e2[3] and e1[1] != e2[1]
+            if literal_cmp or relational_cmp:
+                s1, s2 = sorted((render_tree(e1, human=True), render_tree(e2, human=True)))
+                ordered_e1, ordered_e2 = (
+                    (e1, e2) if render_tree(e1, human=True) <= render_tree(e2, human=True) else (e2, e1)
+                )
+                witness = _numeric_counterexample(ordered_e1, ordered_e2)
+                if witness is None:
+                    sem = semantic_compare(ordered_e1, ordered_e2)
+                    if sem is not None and sem.counterexample is not None:
+                        witness = sem.counterexample
+                if witness is not None:
+                    return ("comparison", f"comparison differs: {s1} vs {s2} (e.g. {witness})")
+                return ("comparison", f"comparison differs: {s1} vs {s2}")
 
-    # Semantic Prover Drift: catches subtle branch/ternary drift on rules sharing >= 3
-    # essential atoms where one implies the other or semantic Jaccard >= 0.50
-    # (Case 5 `ready && !hold` vs `ready && hold` has Jaccard = 0.0 and only 2 atoms -> never matched).
+    # Semantic Prover Drift: catches subtle branch/ternary/membership drift:
+    # - >= 3 shared essential atoms with Jaccard >= 0.50 (e.g. VIP !hold bypass bug), OR
+    # - >= 2 shared essential atoms with strict semantic implication & Jaccard >= 0.50
+    #   when enum/numeric membership tightened/loosened (e.g. region in ['SK','CZ','DE'] vs ['SK','CZ']).
+    # (Case 5 `ready && !hold` vs `ready && hold` has Jaccard = 0.0 -> never matched.)
     if c1.sem_fp is not None and c2.sem_fp is not None:
         ess1 = c1.sem_fp.essential_atoms
         ess2 = c2.sem_fp.essential_atoms
-        if len(ess1 & ess2) >= 3 and len(ess1 ^ ess2) <= 1:
+        shared_ess = len(ess1 & ess2)
+        sym_diff_ess = len(ess1 ^ ess2)
+        has_theory = bool(
+            c1.sem_fp.enum_literals
+            or c2.sem_fp.enum_literals
+            or c1.sem_fp.num_thresholds
+            or c2.sem_fp.num_thresholds
+            or c1.sem_fp.rel_pairs
+            or c2.sem_fp.rel_pairs
+        )
+        if (shared_ess >= 3 and sym_diff_ess <= 1) or (shared_ess >= 2 and sym_diff_ess == 0 and has_theory):
             diff = semantic_compare(c1.tree, c2.tree)
             if diff is not None and not diff.equivalent and diff.jaccard >= 0.50:
                 if diff.counterexample is not None:
