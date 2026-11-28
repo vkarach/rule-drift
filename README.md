@@ -1,4 +1,17 @@
-# RuleDrift
+<p align="center"><img src="docs/icon.png" alt="RuleDrift icon" width="160"></p>
+
+<h1 align="center">RuleDrift</h1>
+
+<p align="center">
+  <a href="#quick-start"><img src="https://img.shields.io/badge/Python-3.12%2B-93c3a9?style=flat-square&labelColor=282a30&logo=python&logoColor=white" alt="Python 3.12+"></a>
+  <a href="#rules"><img src="https://img.shields.io/badge/checks-Python_%7C_JavaScript-93c3a9?style=flat-square&labelColor=282a30" alt="Checks Python and JavaScript"></a>
+  <a href="#commands"><img src="https://img.shields.io/badge/report-SARIF_2.1.0-93c3a9?style=flat-square&labelColor=282a30" alt="SARIF 2.1.0 report"></a>
+  <a href="#reproducibility"><img src="https://img.shields.io/badge/reproducible-byte_for_byte-93c3a9?style=flat-square&labelColor=282a30" alt="Reproducible byte for byte"></a>
+  <a href="#reproducibility"><img src="https://img.shields.io/badge/Docker-ready-93c3a9?style=flat-square&labelColor=282a30&logo=docker&logoColor=white" alt="Docker ready"></a>
+  <a href="#reproducibility"><img src="https://img.shields.io/badge/AI_in_verdict-none-93c3a9?style=flat-square&labelColor=282a30" alt="No AI in the verdict"></a>
+  <br>
+  <img src="https://img.shields.io/badge/DT_IT_Hackathon_2026-Green_CI_Lies-d9534f?style=flat-square&labelColor=282a30" alt="DT IT Hackathon 2026, Green CI Lies">
+</p>
 
 A deterministic quality gate for AI-generated code. It finds a condition — a business rule such as
 `o.ready && !o.hold` — written in more than one place, and copies of it that no longer match.
