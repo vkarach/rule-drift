@@ -127,8 +127,8 @@ def _render_js_test(
     sym_b = frag_b.symbol
     alias_a = f"{_safe_ident(sym_a)}_a"
     alias_b = f"{_safe_ident(sym_b)}_b"
-    rel_a = "./" + frag_a.loc.file.lstrip("./")
-    rel_b = "./" + frag_b.loc.file.lstrip("./")
+    rel_a = "./" + frag_a.loc.file.removeprefix("./")
+    rel_b = "./" + frag_b.loc.file.removeprefix("./")
     payload_json = json.dumps(payload, sort_keys=True, indent=2)
     indented_payload = payload_json.replace("\n", "\n  ")
 
