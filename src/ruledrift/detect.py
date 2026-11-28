@@ -195,6 +195,19 @@ def _iter_var_alignments(t1: tuple, t2: tuple) -> list[tuple[tuple, tuple]]:
     return pairs
 
 
+def _disjoint_strings(fp1, fp2) -> bool:
+    """True if some operand is compared to strings in both copies, but never to the same string.
+
+    `node.type == "switch_case"` and `node.type == "break_statement"` test different cases, not one
+    rule that drifted.
+    """
+    def strings(fp) -> dict[tuple, set]:
+        return {lhs: {lit for lit in lits if lit[1] == "str"} for lhs, lits in fp.enum_literals}
+
+    s1, s2 = strings(fp1), strings(fp2)
+    return any(s1[lhs] and s2[lhs] and not s1[lhs] & s2[lhs] for lhs in s1.keys() & s2.keys())
+
+
 def _check_aligned_pair_drift(
     a1: tuple,
     a2: tuple,
@@ -262,9 +275,15 @@ def _check_aligned_pair_drift(
             or fp1.rel_pairs
             or fp2.rel_pairs
         )
+        if _disjoint_strings(fp1, fp2):
+            return None
         if (shared_ess >= 3 and sym_diff_ess <= 1) or (shared_ess >= 2 and sym_diff_ess == 0 and has_theory):
             diff = semantic_compare(a1, a2)
-            if diff is not None and not diff.equivalent and diff.jaccard >= 0.50:
+            # Copies of one rule overlap both ways. Branches such as `if tag == "add": reject` and
+            # `if tag == "sub": reject` overlap only when negated: they never reject the same input.
+            flip = semantic_compare(("not", a1), ("not", a2))
+            if (diff is not None and not diff.equivalent and diff.jaccard >= 0.50
+                    and (flip is None or flip.jaccard >= 0.50)):
                 headline = (
                     f"diverges when: {diff.diff_formula}"
                     if diff.diff_formula is not None
