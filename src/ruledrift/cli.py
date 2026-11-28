@@ -57,6 +57,9 @@ def main(argv: list[str] | None = None) -> int:
             digest = repro.verify(report_file.read_bytes(), _rerun_args(args))
             text += f"reproducible: report.json sha256 {digest}\n"
         sys.stdout.write(text)
+        if cache:  # after the report, so the verdict stays the first line in a terminal
+            sys.stdout.flush()
+            print(f"cache: {cache.reused} files reused, {cache.parsed} parsed", file=sys.stderr)
         return 2 if report.unreadable else risk.exit_code(report.risk, cfg.fail_on)
     except Exception as exc:  # exit code 2 = tool error
         sys.stderr.write(not_checked(str(exc), use_color(sys.stderr)))
@@ -99,7 +102,6 @@ def _save(cache: Cache) -> None:
         cache.save()
     except OSError as exc:  # a read-only project must still be checkable
         print(f"ruledrift: warning: cache not saved: {exc}", file=sys.stderr)
-    print(f"cache: {cache.reused} files reused, {cache.parsed} parsed", file=sys.stderr)
 
 
 def _rerun_args(args: argparse.Namespace) -> list[str]:
