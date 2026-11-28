@@ -1,5 +1,5 @@
-from collections.abc import Iterator
-from pathlib import Path
+from collections.abc import Iterable, Iterator
+from pathlib import Path, PurePosixPath
 
 from pathspec import GitIgnoreSpec
 
@@ -22,6 +22,29 @@ def discover(root: Path, include: tuple[str, ...], exclude: tuple[str, ...]) -> 
     return sorted(_walk(root, GitIgnoreSpec.from_lines(include), GitIgnoreSpec.from_lines(exclude)))
 
 
+def select(paths: Iterable[str], include: tuple[str, ...], exclude: tuple[str, ...]) -> list[str]:
+    # same rules as discover, for a listing that is not on disk
+    paths = sorted(paths)
+    included, excluded = GitIgnoreSpec.from_lines(include), GitIgnoreSpec.from_lines(exclude)
+    venvs = {path.rpartition("/")[0] for path in paths if path.endswith("/" + VENV_MARKER)}
+
+    def pruned(folder: str) -> bool:
+        return folder in venvs or excluded.match_file(folder + "/")
+
+    return [
+        path
+        for path in paths
+        if _wanted(path, included, excluded)
+        and not any(pruned(folder.as_posix()) for folder in PurePosixPath(path).parents[:-1])
+    ]
+
+
+def _wanted(rel: str, include: GitIgnoreSpec, exclude: GitIgnoreSpec) -> bool:
+    if PurePosixPath(rel).suffix not in EXTENSIONS or exclude.match_file(rel):
+        return False
+    return not include.patterns or include.match_file(rel)
+
+
 def _walk(root: Path, include: GitIgnoreSpec, exclude: GitIgnoreSpec) -> Iterator[tuple[str, Path]]:
     for folder, subfolders, files in root.walk():
         subfolders[:] = [
@@ -33,8 +56,5 @@ def _walk(root: Path, include: GitIgnoreSpec, exclude: GitIgnoreSpec) -> Iterato
         for name in files:
             path = folder / name
             rel = path.relative_to(root).as_posix()
-            if path.suffix not in EXTENSIONS or exclude.match_file(rel):
-                continue
-            if include.patterns and not include.match_file(rel):
-                continue
-            yield rel, path
+            if _wanted(rel, include, exclude):
+                yield rel, path

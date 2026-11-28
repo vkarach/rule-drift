@@ -1,13 +1,14 @@
 import re
 import subprocess
 import sys
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 
 from .model import Fragment
 
 Changes = dict[str, list[tuple[int, int]]]
 
+GIT = ("git", "-c", "core.quotepath=false", "-c", "core.fsmonitor=false")
 HUNK = re.compile(r"@@ -\S+ \+(\d+)(?:,(\d+))? @@")
 DIFF = (
     "diff",
@@ -32,8 +33,18 @@ def resolve(folder: Path, rev: str) -> str:
     return run.stdout.strip()
 
 
+def files_at(folder: Path, commit: str, select: Callable[[Iterable[str]], list[str]]) -> list[tuple[str, bytes]]:
+    blobs: dict[str, str] = {}
+    for record in filter(None, _output(folder, "ls-tree", "-r", "-z", commit).split("\0")):
+        meta, path = record.split("\t", 1)
+        mode, _, object_id = meta.split()
+        if mode in ("100644", "100755"):
+            blobs[path] = object_id
+    paths = select(blobs)
+    return list(zip(paths, _contents(folder, [blobs[path] for path in paths]), strict=True))
+
+
 def changed_lines(folder: Path, commit: str) -> Changes:
-    """Line ranges of the working tree that differ from the commit, by path under folder."""
     changes = _parse(_output(folder, *DIFF, commit, "--", "."))
     untracked = _output(folder, "ls-files", "--others", "--exclude-standard", "-z", "--", ".")
     for file in filter(None, untracked.split("\0")):
@@ -77,11 +88,19 @@ def _output(folder: Path, *args: str) -> str:
     return run.stdout
 
 
+def _contents(folder: Path, object_ids: list[str]) -> Iterator[bytes]:
+    # one process for all files, starting git per file is slow on Windows
+    request = "".join(f"{object_id}\n" for object_id in object_ids).encode()
+    run = subprocess.run([*GIT, "cat-file", "--batch"], cwd=folder, input=request, capture_output=True)
+    if run.returncode:
+        raise RuntimeError(f"git cat-file failed: {run.stderr.decode(errors='replace').strip()}")
+    position = 0
+    for _ in object_ids:
+        body = run.stdout.index(b"\n", position) + 1
+        size = int(run.stdout[position:body].split()[2])
+        yield run.stdout[body : body + size]
+        position = body + size + 1
+
+
 def _git(folder: Path, *args: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        ["git", "-c", "core.quotepath=false", "-c", "core.fsmonitor=false", *args],
-        cwd=folder,
-        capture_output=True,
-        encoding="utf-8",
-        errors="surrogateescape",
-    )
+    return subprocess.run([*GIT, *args], cwd=folder, capture_output=True, encoding="utf-8", errors="surrogateescape")

@@ -51,7 +51,7 @@ def build_hint(
         )
 
     symbols = [f.symbol for f in fragments if f.symbol]
-    if rule == "RD001":
+    if rule in ("RD001", "RD003"):
         if len(symbols) == n and n <= 4:
             if n == 2:
                 names = f"{symbols[0]} and {symbols[1]}"

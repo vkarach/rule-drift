@@ -19,7 +19,7 @@ def parsed(monkeypatch) -> list[str]:
         loc = Location(file, 1, 1)
         return [Fragment(language, loc, (0, 3), "f", "accept", TREE, (("$0", "o"),), source.decode())]
 
-    def find(fragments, min_terms):
+    def find(fragments, min_terms, **_):
         return [Finding(id="x", rule="RD001", risk="MEDIUM", locations=tuple(fragments))]
 
     monkeypatch.setattr(adapters, "extract", extract)
