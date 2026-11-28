@@ -15,6 +15,7 @@ def main(argv: list[str] | None = None) -> int:
     check.add_argument("path", type=Path)
     check.add_argument("--config", type=Path)
     check.add_argument("--out", type=Path, default=Path("ruledrift-out"))
+    check.add_argument("--base", metavar="REV", help="judge only findings touched since this git revision")
     check.add_argument("--verify-repro", action="store_true", help="run twice and compare report.json")
     args = parser.parse_args(argv)
 
@@ -22,7 +23,7 @@ def main(argv: list[str] | None = None) -> int:
         if not args.path.exists():
             raise FileNotFoundError(args.path)
         cfg = config_mod.load(args.path, args.config)
-        report = pipeline.run(args.path, cfg)
+        report = pipeline.run(args.path, cfg, args.base)
         report_file = args.out / "report.json"
         args.out.mkdir(parents=True, exist_ok=True)
         report_file.write_text(to_json(report), encoding="utf-8", newline="\n")
@@ -40,6 +41,7 @@ def main(argv: list[str] | None = None) -> int:
 def _rerun_args(args: argparse.Namespace) -> list[str]:
     # every option that changes report.json has to be repeated here
     extra = ["--config", str(args.config)] if args.config else []
+    extra += [f"--base={args.base}"] if args.base else []
     return [str(args.path), *extra]
 
 

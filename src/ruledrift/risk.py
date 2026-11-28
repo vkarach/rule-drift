@@ -7,8 +7,8 @@ def for_rule(rule: str) -> Risk:
     return RULE_RISK[rule]
 
 
-def overall(findings: list[Finding]) -> Risk:
-    active = [f.risk for f in findings if not f.ignored]
+def overall(findings: list[Finding], introduced_only: bool = False) -> Risk:
+    active = [f.risk for f in findings if not f.ignored and (f.introduced_by_patch or not introduced_only)]
     return max(active, key=RISK_ORDER.__getitem__, default="LOW")
 
 
