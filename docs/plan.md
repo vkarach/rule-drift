@@ -6,6 +6,9 @@ A reproducible check for AI-generated code that finds one business rule (a condi
 defined in several places, shows where the copies already differ, rates the risk with
 `file:line` evidence, and demonstrates what a single change leaves behind.
 
+It serves two users: a reviewer who reads the report, and an AI agent that runs the
+check on its own code and fixes the findings before handing the code over.
+
 ## Judging fit
 
 | Points | Criterion | How we cover it |
@@ -13,15 +16,12 @@ defined in several places, shows where the copies already differ, rates the risk
 | 40 | Risk assessment | single rule vs copies vs drifted copies, side-by-side `compare` |
 | 30 | Reproducibility | static core, pinned versions, `--verify-repro` |
 | 20 | Evidence | locations, snippets, differences, PASS/FAIL per path, unified diffs |
-| 10 | Usability | one command, HTML report, SARIF for VS Code |
+| 10 | Usability | one command, HTML report, agent output, SARIF for VS Code |
 
 ## Scope
 
-| Phase | Content | Starts when |
-|---|---|---|
-| 1. Static analyzer | duplicates, drift, risk, report, compare | immediately, mandatory |
-| 2. Change experiment | add a requirement in one copy, then in all copies, see which paths follow | phase 1 passes all acceptance cases |
-| 3. AI advisor | explain findings, suggest a refactor, draft experiment inputs | phase 2 is done or dropped |
+In: duplicates, drift, risk, report, compare, AI agent loop, incremental cache,
+change experiment (optional), AI advisor (bonus, after the experiment).
 
 Not doing:
 
@@ -34,7 +34,6 @@ Not doing:
 
 - Python 3.12, `uv` with a lock file, `pytest`
 - tree-sitter: `tree-sitter`, `tree-sitter-python`, `tree-sitter-javascript`, `tree-sitter-typescript`
-- analyzed languages: see "Language order"
 - Docker for a clean rerun
 
 tree-sitter gives syntax trees only. The parsing API is the same for all languages,
@@ -43,10 +42,10 @@ Exports and nesting need no special handling: adapters walk the whole tree of ev
 
 ## Language order
 
-| Order | Language | Required | Schedule |
+| Order | Language | Required | When |
 |---|---|---|---|
-| 1 | Python | yes | JSON report end to end by hour 8 |
-| 2 | JavaScript, the judges' examples use it | yes | starts at hour 5, conditions, arrow functions and guards by hour 8, all cases by hour 12 |
+| 1 | Python | yes | stages 1-2 |
+| 2 | JavaScript, the judges' examples use it | yes | starts in stage 2, complete in stage 3 |
 | 3 | TypeScript | no | only if time remains |
 
 `Fragment` is language-neutral from the first hour, so a new language is a new adapter.
@@ -54,29 +53,30 @@ Exports and nesting need no special handling: adapters walk the whole tree of ev
 ## Pipeline
 
 ```
-input -> parse -> adapters -> normalize -> detect -> impact -> risk -> report
-         (tree-sitter)  (Fragment)                  (Finding)
-         phase 2: patch one copy -> probe paths -> patch all copies -> probe and retest
+input -> cache -> parse -> adapters -> normalize -> detect -> impact -> risk -> report
+         (unchanged files skip parse and adapters)  (Finding)
+         experiment: patch one copy -> probe paths -> patch all copies -> probe and retest
 ```
 
 ## Layout
 
 ```
 src/ruledrift/
-  cli.py  config.py  model.py  source.py  parsing.py
+  cli.py  config.py  model.py  source.py  cache.py  parsing.py
   adapters/    python.py  javascript.py
-  normalize.py  detect.py  risk.py
-  report/      json, html, sarif, compare
-  experiment/  phase 2
+  normalize.py  detect.py  risk.py  hints.py
+  report/      json, html, sarif, compare, agent
+  experiment/
 tests/
 examples/      demo projects for the acceptance cases
 ```
 
 ## Contracts
 
-Defined in `model.py` first. Everyone codes against them.
+Defined in `model.py` first. Everyone codes against them. All of them are
+JSON-serializable.
 
-**Fragment** (adapters -> normalize)
+**Fragment** (adapters -> normalize, stored in the cache)
 
 | Field | Meaning |
 |---|---|
@@ -99,28 +99,31 @@ Defined in `model.py` first. Everyone codes against them.
 | `locations` | fragments in the group |
 | `difference` | terms or comparisons that differ between copies |
 | `edits_required` | places to change when the rule changes |
+| `hint` | one-line suggestion built from the finding |
+| `ignored` | `id` is in the config ignore list |
 | `introduced_by_patch` | set only with `--base` |
 
-**Report** (`report.json`, source for HTML and SARIF): tool version, config hash,
-input revisions, overall risk, findings, files skipped or partially parsed,
+**Report** (`report.json`, source for HTML, SARIF and agent output): tool version,
+config hash, input revisions, overall risk, findings, files skipped or partially parsed,
 experiment result (target, added attribute, edits required, both unified diffs,
 results per path and of the existing tests).
 
 **CLI**
 
 ```
-ruledrift check <path> [--base <rev>] [--experiment] [--verify-repro] [--config <file>] [--out <dir>]
+ruledrift check <path> [--base <rev>] [--format text|agent] [--no-cache] [--experiment] [--verify-repro] [--config <file>] [--out <dir>]
 ruledrift compare <path_a> <path_b> [--experiment] [--verify-repro] [--out <dir>]
 ```
 
 - `compare` writes one side-by-side report: risk, copies, edits required, experiment results
 - `--experiment` runs project code, so it never runs by default
-- `--verify-repro` runs twice, compares `report.json` and prints its SHA-256, also shown in HTML
+- `--verify-repro` runs twice without the cache, compares `report.json` and prints its
+  SHA-256, also shown in HTML
 - exit code of `check`: `0` below the threshold, `1` at or above it, `2` tool error or hash mismatch
 - exit code of `compare`: `0`, or `2` on tool error or hash mismatch
 
 **Config** (`ruledrift.toml`): include and exclude patterns, minimum terms,
-failing risk level.
+failing risk level (default `MEDIUM`), ignored finding ids.
 
 ## Rules
 
@@ -130,7 +133,7 @@ Normalization:
 - attribute names, called function names and literals do matter
 - order of `and` / `or` operands does not matter
 - double negation and De Morgan forms are equal
-- consecutive guard `if`s with the same outcome are merged into one condition
+- consecutive guard `if`s with the same outcome are merged into one condition (adapters)
 - reject outcomes are exactly: `return false`, `return False`, `return null`,
   `return None`, `throw`, `raise`
 - a rejecting guard is compared as the negated accept condition
@@ -147,37 +150,168 @@ Risk:
 | copies sharing 2+ terms, one has an extra term | HIGH |
 | copies of 2+ terms differing in one comparison on the same operand (operator, literal or both) | HIGH |
 
-Overall risk is the highest one. With `--base`, only findings that touch changed
-lines affect the verdict, older ones are listed separately.
+Overall risk is the highest one among findings that are not ignored. With `--base`,
+only findings that touch changed lines affect the verdict, older ones are listed
+separately.
 
 Reproducibility: no network, no timestamps or durations in reports, sorted output,
 LF line endings (`.gitattributes`), pinned dependencies.
 
+Skip `node_modules`, virtual environments, build output, reports and the cache by default.
+
+## Incremental analysis
+
+- cached per file: path and SHA-256 of its content -> its fragments and parse status
+- the whole cache is dropped when the tool version, a grammar version or the config changes
+- only parsing and adapters are skipped; grouping, drift and risk always run over all
+  fragments, because a changed file can copy a rule from an unchanged one
+- plain JSON in `.ruledrift_cache/` with its own `.gitignore`, so reading it never runs code
+- a damaged entry is ignored and the file is parsed again
+- the report is byte-identical with and without the cache, cache statistics go to stderr
+
+## Use by an AI agent
+
+```
+agent writes code -> ruledrift check . --base HEAD --format agent
+  exit 1 -> agent reads findings and hints -> fixes -> runs again
+  exit 0 -> agent hands the code over
+```
+
+- `--base` includes uncommitted and untracked files, and the whole project is scanned,
+  so a new copy of an old rule is found
+- `--format agent` prints compact text: risk, locations, difference, hint, finding id
+- hints are templates filled from the finding: the tool calls no AI and stays reproducible
+- an intentional copy goes to the ignore list; a person adds it, not the agent
+- `docs/agent-integration.md` ships an instruction snippet and a hook example
+
+## Team
+
+| Dev | Owns | Name |
+|---|---|---|
+| A | `model.py`, `normalize.py`, `detect.py`, `hints.py` | |
+| B | `parsing.py`, adapters, demo projects for the experiment | |
+| C | `cli.py`, `config.py`, `source.py`, `cache.py`, `risk.py`, Docker | |
+| D | reports, compare view, agent output, `examples/`, README, slides | |
+
+Each owner writes tests for their modules.
+The HTML report uses the Oleander palette (https://palette.vkarach.com/).
+
+## Stages
+
+Every stage ends with a result that can be shown. Hours are estimates, revisit them
+after stage 1.
+
+| Stage | About | Result |
+|---|---|---|
+| 0. Skeleton | 1 h | the command runs and writes an empty report |
+| 1. Copies | 3 h | patch B is MEDIUM with 3 locations, patch A is LOW (Python) |
+| 2. Drift | 3 h | a label in 2 copies of 3 is HIGH, `compare` and `--verify-repro` work |
+| 3. Agent and the rest | 3 h | all acceptance cases pass, slides' patches work as they are |
+| 4. Experiment, optional | up to 4 h | PASS/FAIL table for patch A and B |
+| 5. Submission | last 5 h | rerun on another laptop, README, slides, two rehearsals |
+
+### Always have work
+
+- A tests on hand-written fragments, C on stub steps, D on a sample `report.json`:
+  nobody waits for another module
+- done with your tasks of a stage: take your own next stage tasks, do not wait for others
+- blocked or ahead of your queue: take the top free item of the spare queue
+
+### Stage 0, together
+
+Project skeleton, `model.py`, Python versions of patch A and B in `examples/`, sample
+fragments and a sample `report.json`. Done when everyone can run the tests.
+
+### Stage 1
+
+| ID | Dev | Task | Done when |
+|---|---|---|---|
+| A1 | A | normalization of names, operand order, De Morgan | case 4 |
+| A2 | A | grouping duplicates | cases 2, 5 |
+| B1 | B | file parsing, syntax errors | case 8 |
+| B2 | B | Python conditions into fragments | case 6 |
+| C1 | C | `check` command, config, file discovery, pipeline | patch B runs end to end |
+| C2 | C | risk and exit codes | cases 1, 2 |
+| D1 | D | `report.json` and text output | locations are printed |
+| D2 | D | basic HTML report, confirm that `jscpd` misses patch B | report opens in a browser |
+
+### Stage 2
+
+| ID | Dev | Task | Done when |
+|---|---|---|---|
+| A3 | A | drift: extra term | case 3 |
+| A4 | A | drift: comparison, existence checks | cases 11, 13 |
+| B3 | B | Python guard `if`s and reject forms | case 10 |
+| B4 | B | JavaScript conditions and arrow functions | patch B in JavaScript gives 3 fragments |
+| C3 | C | `--base` with uncommitted and untracked files | case 7 |
+| C4 | C | `--verify-repro` | case 9 |
+| D3 | D | `compare` report | case 12 |
+| D4 | D | JavaScript patch A and B from the slides | both are in `examples/` |
+
+### Stage 3
+
+| ID | Dev | Task | Done when |
+|---|---|---|---|
+| A5 | A | hints | every finding has one |
+| A6 | A | ignore list | case 17 |
+| A7 | A | false positives on a real project | found ones fixed or documented |
+| B5 | B | JavaScript guards and the remaining cases | cases 1-5, 7-17 pass on JavaScript |
+| C5 | C | incremental cache | cases 14, 15 |
+| C6 | C | Docker | clean rerun gives the same report |
+| D5 | D | agent output and integration guide | case 16 |
+| D6 | D | SARIF | findings show in VS Code |
+
+### Stage 4, optional
+
+Starts only if stage 3 is closed at least 10 hours before the deadline.
+
+| ID | Dev | Task |
+|---|---|---|
+| X1 | A | patcher and unified diffs |
+| X2 | C | runs in a temporary copy, timeouts |
+| X3 | B | probes and a second realistic demo project |
+| X4 | D | experiment section in the report |
+
+### Spare queue
+
+1. run the tool on a public AI-generated project and record false positives
+2. second realistic demo project
+3. edge case tests for another owner's module
+4. README sections: setup, rules, limits
+5. slides draft
+6. TypeScript adapter, only after stage 3
+
+### When late
+
+Cut in this order: TypeScript, experiment, SARIF, cache. Feature freeze starts
+5 hours before the deadline. Sleep in shifts.
+
 ## Acceptance cases
 
-Phase 1 is done when all of these pass as tests. Cases 1, 2, 4-6, 8-10 and 13 pass on
-Python at hour 8. All cases pass at hour 12 on Python and JavaScript, case 6 on
-Python only.
+The stage column says when a case passes on Python. By the end of stage 3 all cases
+except 6 also pass on JavaScript.
 
-| # | Input | Expected |
-|---|---|---|
-| 1 | one `canDispatch` used by 3 paths (slides, patch A) | LOW |
-| 2 | same rule written 3 times (slides, patch B) | MEDIUM, 3 locations |
-| 3 | `label` added to 2 copies of 3 | HIGH, shows the missing term |
-| 4 | copies with renamed variables and reordered terms | one group |
-| 5 | `ready && !hold` and `ready && hold` | not grouped, LOW |
-| 6 | Python registration check repeated for web and mobile | MEDIUM, 2 locations |
-| 7 | patch that adds one more copy, with `--base` | marked as introduced |
-| 8 | file with a syntax error | analysis continues, file reported |
-| 9 | `--verify-repro` on the same input | identical `report.json`, SHA-256 printed |
-| 10 | two guard `if`s and `ready && !hold` | one group, MEDIUM |
-| 11 | `paid && amount > 0` and `paid && amount >= 1` | HIGH, shows the comparison |
-| 12 | `compare` patch A and patch B | LOW with no copies vs MEDIUM with 3 copies and 3 edits |
-| 13 | `user && user.active` repeated twice | not reported, LOW |
+| # | Stage | Input | Expected |
+|---|---|---|---|
+| 1 | 1 | one `canDispatch` used by 3 paths (slides, patch A) | LOW |
+| 2 | 1 | same rule written 3 times (slides, patch B) | MEDIUM, 3 locations |
+| 3 | 2 | `label` added to 2 copies of 3 | HIGH, shows the missing term |
+| 4 | 1 | copies with renamed variables and reordered terms | one group |
+| 5 | 1 | `ready && !hold` and `ready && hold` | not grouped, LOW |
+| 6 | 1 | Python registration check repeated for web and mobile | MEDIUM, 2 locations |
+| 7 | 2 | patch that adds one more copy, with `--base` | marked as introduced |
+| 8 | 1 | file with a syntax error | analysis continues, file reported |
+| 9 | 2 | `--verify-repro` on the same input | identical `report.json`, SHA-256 printed |
+| 10 | 2 | two guard `if`s and `ready && !hold` | one group, MEDIUM |
+| 11 | 2 | `paid && amount > 0` and `paid && amount >= 1` | HIGH, shows the comparison |
+| 12 | 2 | `compare` patch A and patch B | LOW with no copies vs MEDIUM with 3 copies and 3 edits |
+| 13 | 2 | `user && user.active` repeated twice | not reported, LOW |
+| 14 | 3 | second run on unchanged input | identical `report.json`, no file parsed again |
+| 15 | 3 | one file changed after a cached run | only that file parsed, report equals a `--no-cache` run |
+| 16 | 3 | new untracked file copying a rule, `--base HEAD --format agent` | exit 1, hint names the existing location |
+| 17 | 3 | finding id in the ignore list | listed as ignored, exit 0 |
 
-Skip `node_modules`, virtual environments and build output by default.
-
-## Phase 2: change experiment
+## Change experiment (stage 4)
 
 Shows what happens when a requirement changes: "no dispatch without a label".
 
@@ -218,33 +352,6 @@ Without `experiment.toml` the report says the experiment was not run.
 | E3 | probe exceeds the timeout | `error` |
 | E4 | copies using `order`, `req` and `job` | each patched with its own name |
 
-## Team
-
-| Dev | Owns | Name |
-|---|---|---|
-| A | `model.py`, `normalize.py`, `detect.py` | |
-| B | `parsing.py`, adapters: Python, then JavaScript from hour 5, then a second realistic demo project | |
-| C | `cli.py`, `config.py`, `source.py`, `risk.py`, then experiment | |
-| D | reports and compare view, `examples/` with probes, Docker, README, slides | |
-
-Each owner writes tests for their modules. A joins C on the experiment.
-The HTML report uses the Oleander palette (https://palette.vkarach.com/).
-
-## Timeline
-
-| Hours | Work | Checkpoint |
-|---|---|---|
-| 0-2 | contracts, project skeleton, examples | everyone can run tests |
-| 2-5 | modules in parallel, Python | Python adapter passes contract tests |
-| 5-8 | Python end to end, JavaScript adapter | Python duplicates found, JavaScript basics parse |
-| 8-12 | JavaScript cases, drift, `--base`, `compare`, HTML report | all acceptance cases pass |
-| 12-17 | phase 2 | PASS/FAIL table for patch A and B, or dropped |
-| 17-19 | fixes, Docker, rerun on another laptop | feature freeze at 19 |
-| 19-24 | README, slides, two rehearsals | submission |
-
-Sleep in shifts. In hour 1, D runs `jscpd` with default settings on patch B
-to confirm it misses the short copies.
-
 ## Workflow
 
 - `main` always runs
@@ -255,10 +362,11 @@ to confirm it misses the short copies.
 
 | Risk | Response |
 |---|---|
-| intentionally different rules reported as drift | show the difference, reviewer decides, thresholds in config |
-| JavaScript adapter takes longer than planned | drop TypeScript, delay phase 2 |
+| intentionally different rules reported as drift | show the difference, reviewer decides, ignore list and thresholds in config |
+| JavaScript adapter takes longer than planned | follow the cut order |
 | drift missed on very short rules | state the term limits in the report docs |
 | experiment needs probes the tool cannot invent | demo ships them, the static report works without them |
+| stale cache changes a result | keyed by content and versions, case 15, `--verify-repro` skips it |
 
 ## Later ideas
 
@@ -267,6 +375,7 @@ to confirm it misses the short copies.
 - Z3: formal equivalence and counterexamples, needs a new dependency, translation
   of trees into formulas and type assumptions the syntax does not give
 - GitHub Action
+- MCP server for agents
 
 AI never changes the risk level. Its answers and drafted experiment inputs are
 saved to files, and the tool works fully without it.
