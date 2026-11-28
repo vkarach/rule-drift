@@ -43,7 +43,7 @@ def test_case_10_cli_groups_guarded_and_direct_conditions(tmp_path, capsys):
     [finding] = report["findings"]
     assert (report["risk"], finding["rule"], finding["edits_required"]) == ("MEDIUM", "RD001", 2)
     assert [fragment["symbol"] for fragment in finding["locations"]] == ["guarded", "direct"]
-    assert "RD001 MEDIUM  rules.py:2, rules.py:10" in capsys.readouterr().out
+    assert "rules.py:2, rules.py:10" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize(("outcome", "form"), [

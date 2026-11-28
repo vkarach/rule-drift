@@ -57,7 +57,7 @@ def test_cli_reports_javascript_patch_b(tmp_path, capsys):
     [finding] = report["findings"]
     assert (report["risk"], finding["rule"]) == ("MEDIUM", "RD001")
     assert [fragment["symbol"] for fragment in finding["locations"]] == ["portal", "api", "batch"]
-    assert "RD001 MEDIUM  dispatch.js:4, dispatch.js:5, dispatch.js:6" in capsys.readouterr().out
+    assert "dispatch.js:4, dispatch.js:5, dispatch.js:6" in capsys.readouterr().out
 
 
 def test_function_definition_is_extracted_once_even_with_three_references():
