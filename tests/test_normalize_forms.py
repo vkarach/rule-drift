@@ -94,11 +94,72 @@ def test_membership_in_a_dynamic_container_is_kept(source):
     assert (result[0], result[2]) == ("in", ("opaque", source))
 
 
-@pytest.mark.xfail(strict=True, reason="membership in a variable container is rewritten to equality")
-def test_membership_differs_from_equality():
-    container = ("attr", "$0", "allowed")
+@pytest.mark.parametrize(
+    "container",
+    [
+        ("attr", "$0", "allowed"),
+        ("name", "ALLOWED"),
+        ("call", "regions", ("name", "$0")),
+        ("subscript", ("name", "TABLE"), ("name", "$0")),
+        ("literal", "string", "abc"),
+    ],
+)
+def test_membership_differs_from_equality(container):
+    result = n.normalize_tree(("predicate", "in", X, container))
 
-    assert n.normalize_tree(("in", X, container)) != n.normalize_tree(("cmp", "==", X, container))
+    assert result[0] == "in"
+    assert result != n.normalize_tree(("cmp", "==", X, container))
+
+
+@pytest.mark.parametrize("raw", [("predicate", "not in", X, Y), ("compare", X, "not", "in", Y), ("not_in", X, Y)])
+def test_excluded_membership_is_the_negated_membership(raw):
+    assert n.normalize_tree(raw) == ("not", n.normalize_tree(("in", X, Y)))
+
+
+@pytest.mark.parametrize(
+    "tree",
+    [
+        lambda a, b: ("in", ("attr", ("name", a), "x"), ("attr", ("name", b), "allowed")),
+        lambda a, b: ("and", ("attr", ("name", b), "on"), ("not_in", ("name", a), ("attr", ("name", b), "allowed"))),
+    ],
+)
+def test_local_names_inside_membership_do_not_matter(tree):
+    assert n.normalize_tree(tree("$0", "$1")) == n.normalize_tree(tree("$7", "$3"))
+
+
+def test_membership_operands_are_never_swapped():
+    assert n.normalize_tree(("in", X, Y)) != n.normalize_tree(("in", Y, X))
+
+
+def test_membership_operands_are_normalized():
+    left = ("in", ("cmp", "==", X, True), ("call", "f", ("cmp", "<", 1, Y)))
+
+    same(left, ("in", X, ("call", "f", ("cmp", ">", Y, 1))))
+
+
+@pytest.mark.parametrize(
+    "tag, expected",
+    [("in", "x in allowed"), ("not_in", "!(x in allowed)")],
+)
+def test_membership_reads_as_membership(tag, expected):
+    tree = n.normalize_tree((tag, X, ("attr", "$0", "allowed")))
+
+    assert n.render_tree(tree, human=True) == expected
+
+
+def test_membership_in_a_member_makes_its_owner_check_redundant():
+    owner = ("attr", "$0", "plan")
+    member = ("in", X, ("attr", owner, "regions"))
+
+    same(("and", owner, member), member)
+
+
+@pytest.mark.parametrize(
+    "tree, anchored",
+    [(("in", ("var", "$0"), ("var", "$1")), False), (("in", ("var", "$0"), ("attr", "$1", "allowed")), True)],
+)
+def test_membership_is_domain_specific_only_with_a_domain_operand(tree, anchored):
+    assert n.has_domain_anchor(n.normalize_tree(tree)) is anchored
 
 
 def test_chain_with_a_dangling_operator_stays_opaque():

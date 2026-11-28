@@ -84,6 +84,8 @@ _OP_ALIASES: dict[str, str] = {
 }
 
 _LENGTH_CALLS = frozenset({"len", "count", "size", "length"})
+# Two ordered operands: ("add", a, b), ("sub", a, b), ("in", member, container)
+_BINARY_TAGS = frozenset({"add", "sub", "in"})
 
 
 def _parse_dev_b_literal(node_type: str, raw_val: Any) -> tuple:
@@ -155,6 +157,41 @@ def _lower_infix_compare(parts: tuple[Any, ...]) -> tuple:
             cmps.append(("cmp", op, lhs, rhs))
 
     return cmps[0] if len(cmps) == 1 else ("and", *cmps)
+
+
+def _constant_elements(text: str) -> list[tuple] | None:
+    try:
+        value = literal_eval(text)
+    except (SyntaxError, ValueError):
+        return None
+    if isinstance(value, (tuple, list, set, frozenset)) and all(
+        v is None or isinstance(v, (bool, int, float, str)) for v in value
+    ):
+        return [_make_lit(v) for v in value]
+    return None
+
+
+def _is_element_list(node: Any) -> bool:
+    if isinstance(node, list):
+        return True
+    return isinstance(node, tuple) and (not node or not isinstance(node[0], str))
+
+
+def _lower_membership(target: tuple, operands: tuple) -> tuple:
+    # One tagged operand is the container itself; several operands or a bare sequence list elements
+    elements: Any = operands
+    if len(operands) == 1:
+        if _is_element_list(operands[0]):
+            elements = operands[0]
+        else:
+            container = _canonicalize_raw(operands[0])
+            elements = _constant_elements(container[1]) if container[0] == "opaque" else None
+            if elements is None:
+                return ("in", target, container)
+    if not elements:
+        return _make_lit(False)
+    equalities = tuple(("cmp", "==", target, _canonicalize_raw(v)) for v in elements)
+    return equalities[0] if len(equalities) == 1 else ("or", *equalities)
 
 
 def _canonicalize_raw(node: Any) -> tuple:
@@ -245,50 +282,8 @@ def _canonicalize_raw(node: Any) -> tuple:
         return ("or", ("and", cond, then_e), ("and", ("not", cond), else_e))
 
     if tag in ("in", "not_in") and len(node) >= 3:
-        target = _canonicalize_raw(node[1])
-        raw_vals = node[2:]
-        # If Dev B's adapter emitted ("expr", '["SK", "CZ"]') or ("expr", '("int", "float")')
-        # for a constant container in Python `x in (...)`, parse constant primitive elements safely.
-        if (
-            len(raw_vals) == 1
-            and isinstance(raw_vals[0], tuple)
-            and len(raw_vals[0]) == 2
-            and raw_vals[0][0] in ("expr", "opaque")
-        ):
-            raw_container_text = str(raw_vals[0][1])
-            parsed_elems: list[tuple] | None = None
-            try:
-                val = literal_eval(raw_container_text)
-                if isinstance(val, (tuple, list, set, frozenset)) and all(
-                    v is None or isinstance(v, (bool, int, float, str)) for v in val
-                ):
-                    parsed_elems = [_make_lit(v) for v in val]
-            except (SyntaxError, ValueError):
-                parsed_elems = None
-            if parsed_elems is not None:
-                if not parsed_elems:
-                    return _make_lit(tag == "not_in")
-                eqs = tuple(("cmp", "==", target, elem) for elem in parsed_elems)
-                disj: tuple = eqs[0] if len(eqs) == 1 else ("or", *eqs)
-                return ("not", disj) if tag == "not_in" else disj
-            # Non-literal dynamic membership container (e.g. `x in allowed_regions`)
-            return (tag, target, ("opaque", raw_container_text))
-
-        _EXPR_TAGS = frozenset({
-            "lit", "literal", "const", "num", "str", "bool",
-            "var", "attr", "call", "name", "sym", "expr", "opaque",
-        })
-        if len(raw_vals) == 1 and isinstance(raw_vals[0], (tuple, list)):
-            inner = raw_vals[0]
-            if isinstance(inner, list) or (
-                isinstance(inner, tuple) and (not inner or inner[0] not in _EXPR_TAGS)
-            ):
-                raw_vals = tuple(inner)
-        if not raw_vals:
-            return _make_lit(tag == "not_in")
-        eqs = tuple(("cmp", "==", target, _canonicalize_raw(v)) for v in raw_vals)
-        disj = eqs[0] if len(eqs) == 1 else ("or", *eqs)
-        return ("not", disj) if tag == "not_in" else disj
+        membership = _lower_membership(_canonicalize_raw(node[1]), node[2:])
+        return ("not", membership) if tag == "not_in" else membership
 
     if tag in ("+", "add", "-", "sub") and len(node) == 3:
         op_name = "add" if tag in ("+", "add") else "sub"
@@ -329,6 +324,8 @@ def _fold_bool_literals(node: tuple) -> tuple:
         return node
     if tag == "attr":
         return ("attr", _fold_bool_literals(node[1]), node[2])
+    if tag == "in":
+        return ("in", _fold_bool_literals(node[1]), _fold_bool_literals(node[2]))
     if tag == "call":
         fn = node[1] if isinstance(node[1], str) else _fold_bool_literals(node[1])
         return ("call", fn, *(_fold_bool_literals(a) for a in node[2:]))
@@ -493,7 +490,7 @@ def _orient_comparisons(node: tuple) -> tuple:
         return ("call", fn, *(_orient_comparisons(a) for a in node[2:]))
     if tag == "keyword":
         return ("keyword", node[1], _orient_comparisons(node[2]))
-    if tag in ("add", "sub"):
+    if tag in _BINARY_TAGS:
         return (tag, _orient_comparisons(node[1]), _orient_comparisons(node[2]))
     if tag == "not":
         return ("not", _orient_comparisons(node[1]))
@@ -708,7 +705,7 @@ def _accesses_member_of(node: tuple, target: tuple) -> bool:
         return any(_accesses_member_of(c, target) for c in node[1:])
     if tag in ("keyword", "null_test"):
         return _accesses_member_of(node[2], target)
-    if tag in ("add", "sub"):
+    if tag in _BINARY_TAGS:
         return _accesses_member_of(node[1], target) or _accesses_member_of(node[2], target)
     if tag == "cmp":
         return _accesses_member_of(node[2], target) or _accesses_member_of(node[3], target)
@@ -735,7 +732,7 @@ def has_domain_anchor(node: tuple) -> bool:
         return has_domain_anchor(node[1])
     if tag in ("and", "or"):
         return any(has_domain_anchor(c) for c in node[1:])
-    if tag in ("add", "sub"):
+    if tag in _BINARY_TAGS:
         return has_domain_anchor(node[1]) or has_domain_anchor(node[2])
     if tag == "cmp":
         return has_domain_anchor(node[2]) or has_domain_anchor(node[3])
@@ -811,7 +808,7 @@ def render_tree(node: tuple, *, human: bool = False) -> str:
         return str(val)
     if tag == "not":
         inner = render_tree(node[1], human=human)
-        if node[1][0] in ("and", "or"):
+        if node[1][0] in ("and", "or", "in"):
             return f"!({inner})"
         return f"!{inner}"
     if tag in ("and", "or"):
@@ -825,6 +822,8 @@ def render_tree(node: tuple, *, human: bool = False) -> str:
         return sep.join(parts)
     if tag == "cmp":
         return f"{render_tree(node[2], human=human)} {node[1]} {render_tree(node[3], human=human)}"
+    if tag == "in":
+        return f"{render_tree(node[1], human=human)} in {render_tree(node[2], human=human)}"
     if tag in ("add", "sub"):
         sym = "+" if tag == "add" else "-"
         return f"({render_tree(node[1], human=human)} {sym} {render_tree(node[2], human=human)})"
@@ -853,9 +852,12 @@ def _collect_vars(node: tuple, out: set[str]) -> None:
             _collect_vars(c, out)
     elif tag in ("keyword", "null_test", "destructured"):
         _collect_vars(node[2], out)
-    elif tag in ("cmp", "add", "sub"):
-        _collect_vars(node[1] if tag != "cmp" else node[2], out)
-        _collect_vars(node[2] if tag != "cmp" else node[3], out)
+    elif tag == "cmp":
+        _collect_vars(node[2], out)
+        _collect_vars(node[3], out)
+    elif tag in _BINARY_TAGS:
+        _collect_vars(node[1], out)
+        _collect_vars(node[2], out)
 
 
 def _var_contexts(node: tuple, target: str, path: str, acc: list[str]) -> None:
@@ -880,7 +882,7 @@ def _var_contexts(node: tuple, target: str, path: str, acc: list[str]) -> None:
         _var_contexts(node[2], target, f"{path}.kw({node[1]})", acc)
     elif tag in ("null_test", "destructured"):
         _var_contexts(node[2], target, f"{path}.{tag}({node[1]})", acc)
-    elif tag in ("add", "sub"):
+    elif tag in _BINARY_TAGS:
         _var_contexts(node[1], target, f"{path}.{tag}L", acc)
         _var_contexts(node[2], target, f"{path}.{tag}R", acc)
     elif tag == "cmp":
@@ -901,7 +903,7 @@ def _rename_and_sort(node: tuple, mapping: dict[str, str]) -> tuple:
         return ("keyword", node[1], _rename_and_sort(node[2], mapping))
     if tag in ("null_test", "destructured"):
         return (tag, node[1], _rename_and_sort(node[2], mapping))
-    if tag in ("add", "sub"):
+    if tag in _BINARY_TAGS:
         return (tag, _rename_and_sort(node[1], mapping), _rename_and_sort(node[2], mapping))
     if tag == "not":
         return ("not", _rename_and_sort(node[1], mapping))
