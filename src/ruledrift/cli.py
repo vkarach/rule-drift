@@ -6,7 +6,7 @@ from . import config as config_mod
 from . import pipeline, repro, risk
 from .cache import Cache
 from .report.json_report import to_json
-from .report.text_report import to_text
+from .report.text_report import not_checked, to_text, use_color
 from .source import project_dir
 
 
@@ -25,7 +25,7 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         if not args.path.exists():
-            raise FileNotFoundError(args.path)
+            raise FileNotFoundError(f"path does not exist: {args.path}")
         cfg = config_mod.load(args.path, args.config)
         cache = None if args.no_cache or args.verify_repro else Cache(project_dir(args.path), cfg)
         report = pipeline.run(args.path, cfg, args.base, cache, on_unreadable=_cannot_read)
@@ -34,14 +34,14 @@ def main(argv: list[str] | None = None) -> int:
         report_file = args.out / "report.json"
         args.out.mkdir(parents=True, exist_ok=True)
         report_file.write_text(to_json(report), encoding="utf-8", newline="\n")
-        text = to_text(report)
+        text = to_text(report, cfg.fail_on, use_color())
         if args.verify_repro:
             digest = repro.verify(report_file.read_bytes(), _rerun_args(args))
             text += f"reproducible: report.json sha256 {digest}\n"
         sys.stdout.write(text)
         return 2 if report.unreadable else risk.exit_code(report.risk, cfg.fail_on)
     except Exception as exc:  # exit code 2 = tool error
-        print(f"ruledrift: error: {exc}", file=sys.stderr)
+        sys.stderr.write(not_checked(str(exc), use_color(sys.stderr)))
         return 2
 
 

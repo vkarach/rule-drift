@@ -1,23 +1,95 @@
-from ..model import Finding, Report
+"""Console output. The first line is the verdict, the only colored text."""
+import os
+import sys
+
+from ..model import RISK_ORDER, Finding, Report
+from ..rules import RULES
+
+# truecolor, so terminal themes cannot repaint the verdict (a gray "red" hides BLOCKED)
+_STYLE = {"red": "1;38;2;255;85;85", "green": "1;38;2;63;185;80", "yellow": "1;38;2;245;197;66", "dim": "2"}
 
 
-def to_text(report: Report) -> str:
-    lines = [f"RISK {report.risk}  ({len(report.findings)} findings)"]
-    if count := len(report.unreadable):
+def use_color(stream=sys.stdout) -> bool:
+    """Color only on a real terminal; NO_COLOR (no-color.org) turns it off."""
+    return stream.isatty() and "NO_COLOR" not in os.environ
+
+
+def _paint(text: str, style: str, color: bool) -> str:
+    return f"\033[{_STYLE[style]}m{text}\033[0m" if color else text
+
+
+def _plural(n: int, word: str) -> str:
+    return f"{n} {word}{'' if n == 1 else 's'}"
+
+
+def _where(finding: Finding) -> str:
+    return ", ".join(f"{c.loc.file}:{c.loc.start_line}" for c in finding.locations)
+
+
+def _title(finding: Finding) -> str:
+    """Plain words a developer sees in the code: a condition, not a "business rule"."""
+    if finding.rule == "RD001":
+        return f"Same condition copied in {len(finding.locations)} places"
+    if finding.rule == "RD002":
+        return "Copied conditions no longer match"
+    if finding.rule == "RD003":
+        return "This patch copies an existing condition"
+    return RULES.get(finding.rule, finding.rule)
+
+
+def _problem(n: int, finding: Finding) -> list[str]:
+    lines = [f"{n}. {_title(finding)}  [{finding.rule} · {finding.risk}]"]
+    if finding.locations:
+        lines.append(f"   {finding.locations[0].text}")
+    lines.append(f"   {_where(finding)}")
+    lines += [f"   {d}" for d in finding.difference]
+    if finding.hint:
+        lines.append(f"   Fix: {finding.hint}")
+    return lines
+
+
+def to_text(report: Report, fail_on: str = "MEDIUM", color: bool = False) -> str:
+    older = [f for f in report.findings if f.ignored or (report.base and not f.introduced_by_patch)]
+    judged = [f for f in report.findings if f not in older]
+    if count := len(report.unreadable):  # an incomplete check is never a pass
         paths = "path" if count == 1 else "paths"
-        lines.insert(0, f"INCOMPLETE CHECK, not a pass: {count} {paths} could not be read")
-    older = [f for f in report.findings if report.base and not f.introduced_by_patch]
-    lines += [_row(f) for f in report.findings if f not in older]
+        verdict = _paint("INCOMPLETE CHECK", "yellow", color) + f", not a pass: {count} {paths} could not be read"
+    elif RISK_ORDER[report.risk] >= RISK_ORDER[fail_on]:
+        verdict = _paint("✗ BLOCKED", "red", color) + f" — {_plural(len(judged), 'problem')}, merge not allowed"
+    elif judged:
+        verdict = _paint("✓ PASSED", "green", color) + f" — {_plural(len(judged), 'problem')} below the {fail_on} limit"
+    else:
+        verdict = _paint("✓ PASSED", "green", color) + " — no problems found"
+
+    lines = [verdict]
+    for n, finding in enumerate(judged, 1):
+        lines += [""] + _problem(n, finding)
     if older:
-        lines.append("older findings, not part of the verdict:")
-        lines += [_row(f) for f in older]
-    for file in report.skipped:
-        lines.append(f"  syntax error, partially parsed: {file}")
-    lines += [f"  cannot read: {path}" for path in report.unreadable]
-    lines.append(f"tool {report.tool_version}  input {report.input_hash[:12]}")
+        lines += ["", _paint(f"older findings, not part of the verdict: {len(older)}", "dim", color)]
+        for f in older:
+            note = "ignored" if f.ignored else "not touched by this patch"
+            lines.append(_paint(f"   {f.rule} · {f.risk}  {_where(f)}  ({note})", "dim", color))
+    lines[1:1] = [f"  cannot read: {path}" for path in report.unreadable]
+    if report.skipped:
+        lines += ["", "Partially parsed (syntax errors): " + ", ".join(report.skipped)]
+
+    footer = [f"ruledrift {report.tool_version}"]
+    if report.base:
+        footer.append(f"base {report.base[:12]}")
+    footer.append(f"input {report.input_hash[:12]}")
+    lines += ["", _paint(" · ".join(footer), "dim", color)]
     return "\n".join(lines) + "\n"
 
 
-def _row(finding: Finding) -> str:
-    where = ", ".join(f"{c.loc.file}:{c.loc.start_line}" for c in finding.locations)
-    return f"  {finding.rule} {finding.risk}  {where}"
+def not_checked(reason: str, color: bool = False) -> str:
+    """No verdict: the check itself could not run (exit code 2)."""
+    return _paint("! NOT CHECKED", "yellow", color) + f" — {reason}\n"
+
+
+if __name__ == "__main__":  # preview: python -m ruledrift.report.text_report report.json [FAIL_ON]
+    from pathlib import Path
+
+    from .json_report import from_json
+
+    report = from_json(Path(sys.argv[1]).read_text(encoding="utf-8"))
+    sys.stdout.write(to_text(report, sys.argv[2] if len(sys.argv) > 2 else "MEDIUM", use_color()))
