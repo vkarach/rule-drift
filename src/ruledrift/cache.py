@@ -15,8 +15,6 @@ GRAMMARS = ("tree-sitter", "tree-sitter-javascript", "tree-sitter-python")
 
 
 class Cache:
-    """Fragments and parse status per file, stored as plain JSON."""
-
     def __init__(self, project: Path, config: Config) -> None:
         self.folder = project / FOLDER
         self.fingerprint = _fingerprint(config)

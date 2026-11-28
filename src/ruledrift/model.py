@@ -46,4 +46,5 @@ class Report:
     risk: Risk
     findings: list[Finding] = field(default_factory=list)
     skipped: list[str] = field(default_factory=list)
+    unreadable: list[str] = field(default_factory=list)  # any entry makes the check incomplete
     base: str = ""  # commit the patch is compared with, empty without --base
