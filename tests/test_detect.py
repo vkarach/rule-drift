@@ -281,3 +281,94 @@ def test_js_null_and_undefined_equivalence_via_prover():
     ])
     assert len(findings) == 1
     assert findings[0].rule == "RD001"
+
+
+def test_npm_subscript_names_hex_literals_and_negated_arithmetic_end_to_end():
+    from ruledrift import adapters
+    from ruledrift.parsing import parse
+
+    # 1. Subscript placeholders like client[kNeedDrain] and req[kStrictContentLength] must show local names
+    js_src = (
+        "function sendA(client, req) {\n"
+        "  return !client[kNeedDrain] && req[kStrictContentLength] && req.ready;\n"
+        "}\n"
+        "function sendB(client, req) {\n"
+        "  return req[kStrictContentLength] && req.ready;\n"
+        "}\n"
+    ).encode("utf-8")
+    frags = adapters.extract("javascript", "client.js", parse("javascript", js_src), js_src)
+    findings = detect(frags)
+    assert len(findings) == 1
+    joined = "\n".join(findings[0].difference)
+    assert "$(" not in joined and "$0" not in joined and "$1" not in joined
+    assert "client[kNeedDrain]" in joined
+    assert "req[kStrictContentLength]" in joined
+
+    # 2. Hex literal in source renders as hex (0x22) in difference & witness, while 0x22 === 34 stays RD001
+    hex_drift_src = (
+        "function a(ch, ready) { return ready && ch !== 0x22 && ch !== 0x0a; }\n"
+        "function b(ch, ready) { return ready && ch !== 0x0a; }\n"
+    ).encode("utf-8")
+    hex_frags = adapters.extract("javascript", "parse.js", parse("javascript", hex_drift_src), hex_drift_src)
+    hex_findings = detect(hex_frags)
+    assert len(hex_findings) == 1
+    hex_out = "\n".join(hex_findings[0].difference)
+    assert "0x22" in hex_out
+    assert "34" not in hex_out
+    assert "$0" not in hex_out
+
+    hex_eq_src = (
+        "function a(ch, ready) { return ready && ch !== 0x22; }\n"
+        "function b(ch, ready) { return ready && ch !== 34; }\n"
+    ).encode("utf-8")
+    eq_frags = adapters.extract("javascript", "eq.js", parse("javascript", hex_eq_src), hex_eq_src)
+    assert [f.rule for f in detect(eq_frags)] == ["RD001"]
+
+    # 3. Negated arithmetic expression keeps parentheses in difference & prover diff_formula
+    arith_src = (
+        "function a(x, y) { return x.ready && y.open && !(x.i - y.i); }\n"
+        "function b(x, y) { return x.ready && y.open; }\n"
+    ).encode("utf-8")
+    arith_frags = adapters.extract("javascript", "arith.js", parse("javascript", arith_src), arith_src)
+    arith_findings = detect(arith_frags)
+    assert len(arith_findings) == 1
+    assert "!(x.i - y.i)" in arith_findings[0].difference[0]
+    assert "!x.i - y.i" not in arith_findings[0].difference[0]
+
+
+def test_npm_disjoint_numeric_stop_chars_and_ranges_are_not_rd002():
+    from ruledrift import adapters
+    from ruledrift.parsing import parse
+
+    # undici formdata-parser.js pattern: different stop-character codes 0x3a vs 0x22 (with or without shared 0x0d)
+    stop_src = (
+        "function scanColon(ch, pos, len) { return pos < len && ch !== 0x3a; }\n"
+        "function scanQuote(ch, pos, len) { return pos < len && ch !== 0x22; }\n"
+    ).encode("utf-8")
+    assert detect(adapters.extract("javascript", "formdata.js", parse("javascript", stop_src), stop_src)) == []
+
+    stop_shared_cr = (
+        "function scanColon(ch, pos, len) { return pos < len && ch !== 0x0d && ch !== 0x3a; }\n"
+        "function scanQuote(ch, pos, len) { return pos < len && ch !== 0x0d && ch !== 0x22; }\n"
+    ).encode("utf-8")
+    assert detect(adapters.extract("javascript", "formdata2.js", parse("javascript", stop_shared_cr), stop_shared_cr)) == []
+
+    # undici core/util.js vs cookies/util.js pattern: completely different char ranges / exclusions
+    range_src = (
+        "function isHeader(c, ok) { return ok && c >= 0x20 && c <= 0x7e && c !== 0x09; }\n"
+        "function isCookie(c, ok) { return ok && c >= 0x21 && c <= 0x7e && c !== 0x22 && c !== 0x2c; }\n"
+    ).encode("utf-8")
+    assert detect(adapters.extract("javascript", "util.js", parse("javascript", range_src), range_src)) == []
+
+    pure_ranges_src = (
+        "function isVisible(c, ok) { return ok && c >= 0x20 && c <= 0x7e; }\n"
+        "function isDigit(c, ok) { return ok && c >= 0x30 && c <= 0x39; }\n"
+    ).encode("utf-8")
+    assert detect(adapters.extract("javascript", "ranges.js", parse("javascript", pure_ranges_src), pure_ranges_src)) == []
+
+    # Real shared-endpoint range drift MUST still be caught as RD002 HIGH!
+    real_range_drift = (
+        "function web(u) { return u.active && u.age >= 18 && u.age <= 65; }\n"
+        "function api(u) { return u.active && u.age >= 21 && u.age <= 65; }\n"
+    ).encode("utf-8")
+    assert [f.rule for f in detect(adapters.extract("javascript", "age.js", parse("javascript", real_range_drift), real_range_drift))] == ["RD002"]

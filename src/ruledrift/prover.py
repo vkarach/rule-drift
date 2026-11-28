@@ -27,7 +27,7 @@ from itertools import product
 from math import floor, prod
 from typing import Mapping
 
-from .normalize import render_tree
+from .normalize import needs_not_parens, render_tree
 
 MAX_BOOL_ATOMS = 8
 MAX_THEORY_CELLS = 128
@@ -98,9 +98,12 @@ class SemanticDiff:
         return self.counterexample.split(" -> ", 1)[0]
 
 
-def _fmt_num(val: Number) -> str:
+def _fmt_num(val: Number, num_formats: Mapping[int, str] | None = None) -> str:
     if val == int(val):
-        return str(int(val))
+        ival = int(val)
+        if num_formats and ival in num_formats:
+            return num_formats[ival]
+        return str(ival)
     if isinstance(val, Fraction):
         with localcontext() as context:
             context.prec = len(str(val.numerator)) + val.denominator.bit_length()
@@ -198,20 +201,22 @@ def _collect_signature(
     bool_atoms.add(node)
 
 
-def _numeric_cells(thresholds: list[Number]) -> list[tuple[Number, str]]:
+def _numeric_cells(
+    thresholds: list[Number], num_formats: Mapping[int, str] | None = None
+) -> list[tuple[Number, str]]:
     """Return canonical sample points (2*q + 1 cells) partitioning R at `thresholds`."""
     if not thresholds:
         return [(0.0, "0")]
     cells: list[tuple[Number, str]] = []
     below = _shift(thresholds[0], -1)
-    cells.append((below, _fmt_num(below)))
+    cells.append((below, _fmt_num(below, num_formats)))
     for i, v in enumerate(thresholds):
-        cells.append((v, _fmt_num(v)))
+        cells.append((v, _fmt_num(v, num_formats)))
         if i + 1 < len(thresholds):
             mid = _between(v, thresholds[i + 1])
-            cells.append((mid, _fmt_num(mid)))
+            cells.append((mid, _fmt_num(mid, num_formats)))
     above = _shift(thresholds[-1], 1)
-    cells.append((above, _fmt_num(above)))
+    cells.append((above, _fmt_num(above, num_formats)))
     return cells
 
 
@@ -488,7 +493,13 @@ def semantic_fingerprint(tree: tuple) -> SemanticFingerprint | None:
     )
 
 
-def semantic_compare(t1: tuple, t2: tuple, *, names: Mapping[str, str] | None = None) -> SemanticDiff | None:
+def semantic_compare(
+    t1: tuple,
+    t2: tuple,
+    *,
+    names: Mapping[str, str] | None = None,
+    num_formats: Mapping[int, str] | None = None,
+) -> SemanticDiff | None:
     """Exact semantic comparison between `t1` and `t2` with concrete counterexample witness."""
     domain = _build_domain((t1, t2))
     if domain is None:
@@ -522,10 +533,10 @@ def semantic_compare(t1: tuple, t2: tuple, *, names: Mapping[str, str] | None = 
     diff_formula: str | None = None
     if not equivalent:
         witness, witness_values = _synthesize_witness(
-            t1, t2, bool_atoms, num_items, enum_items, rel_items, grid1, grid2, names
+            t1, t2, bool_atoms, num_items, enum_items, rel_items, grid1, grid2, names, num_formats
         )
         diff_formula = _minimize_xor_formula(
-            bool_atoms, num_items, enum_items, rel_items, grid1, grid2, names
+            bool_atoms, num_items, enum_items, rel_items, grid1, grid2, names, num_formats
         )
 
     return SemanticDiff(
@@ -625,7 +636,10 @@ def _quine_mccluskey(mask: int, num_bools: int) -> list[tuple[int, int]]:
 
 
 def _render_bool_cubes(
-    cubes: list[tuple[int, int]], bool_atoms: list[tuple], names: Mapping[str, str] | None = None
+    cubes: list[tuple[int, int]],
+    bool_atoms: list[tuple],
+    names: Mapping[str, str] | None = None,
+    num_formats: Mapping[int, str] | None = None,
 ) -> str:
     """Render minimized Quine-McCluskey cubes into a clean human-readable boolean expression."""
     if not cubes:
@@ -641,8 +655,11 @@ def _render_bool_cubes(
         for i, atom in enumerate(bool_atoms):
             if (dc >> i) & 1:
                 continue
-            name = render_tree(atom, human=True, names=names)
-            lits.append(name if ((bits >> i) & 1) else f"!{name}")
+            name = render_tree(atom, human=True, names=names, num_formats=num_formats)
+            if (bits >> i) & 1:
+                lits.append(name)
+            else:
+                lits.append(f"!({name})" if needs_not_parens(atom, name) else f"!{name}")
         clause_strs.append(" && ".join(lits) if lits else "true")
     clause_strs.sort()
     if len(clause_strs) == 1:
@@ -650,30 +667,36 @@ def _render_bool_cubes(
     return " || ".join(f"({c})" if " && " in c else c for c in clause_strs)
 
 
-def _describe_numeric_run(lhs_name: str, thresholds: list[Number], lo_cell: int, hi_cell: int) -> str:
+def _describe_numeric_run(
+    lhs_name: str,
+    thresholds: list[Number],
+    lo_cell: int,
+    hi_cell: int,
+    num_formats: Mapping[int, str] | None = None,
+) -> str:
     """Render a contiguous run of 1D numeric cells [lo_cell..hi_cell] as a clean interval."""
     max_cell = 2 * len(thresholds)
     if lo_cell == 0 and hi_cell == max_cell:
         return "true"
     # Single point {v_k}
     if lo_cell == hi_cell and lo_cell % 2 == 1:
-        return f"{lhs_name} == {_fmt_num(thresholds[lo_cell // 2])}"
+        return f"{lhs_name} == {_fmt_num(thresholds[lo_cell // 2], num_formats)}"
 
     has_lo = lo_cell > 0
     has_hi = hi_cell < max_cell
     if has_lo:
         if lo_cell % 2 == 1:
-            lo_val = _fmt_num(thresholds[lo_cell // 2])
+            lo_val = _fmt_num(thresholds[lo_cell // 2], num_formats)
             lo_inc = True
         else:
-            lo_val = _fmt_num(thresholds[lo_cell // 2 - 1])
+            lo_val = _fmt_num(thresholds[lo_cell // 2 - 1], num_formats)
             lo_inc = False
     if has_hi:
         if hi_cell % 2 == 1:
-            hi_val = _fmt_num(thresholds[hi_cell // 2])
+            hi_val = _fmt_num(thresholds[hi_cell // 2], num_formats)
             hi_inc = True
         else:
-            hi_val = _fmt_num(thresholds[hi_cell // 2])
+            hi_val = _fmt_num(thresholds[hi_cell // 2], num_formats)
             hi_inc = False
 
     if has_lo and has_hi:
@@ -693,6 +716,7 @@ def _minimize_xor_formula(
     grid1: list[int],
     grid2: list[int],
     names: Mapping[str, str] | None = None,
+    num_formats: Mapping[int, str] | None = None,
 ) -> str | None:
     """Compute a minimal human-readable symbolic characterization of `F1 XOR F2`."""
     diff_grid = [m1 ^ m2 for m1, m2 in zip(grid1, grid2)]
@@ -704,12 +728,12 @@ def _minimize_xor_formula(
     # Pure boolean case: direct Quine-McCluskey minimization
     if total_theory_dims == 0:
         cubes = _quine_mccluskey(diff_grid[0], len(bool_atoms))
-        return _render_bool_cubes(cubes, bool_atoms, names)
+        return _render_bool_cubes(cubes, bool_atoms, names, num_formats)
 
     # Single 1D numeric variable + booleans: coalesce contiguous numeric intervals!
     if len(num_items) == 1 and not enum_items and not rel_items:
         lhs, thresholds = num_items[0]
-        lhs_name = render_tree(lhs, human=True, names=names)
+        lhs_name = render_tree(lhs, human=True, names=names, num_formats=num_formats)
         clauses: list[str] = []
         i = 0
         while i < len(diff_grid):
@@ -720,8 +744,8 @@ def _minimize_xor_formula(
             j = i
             while j + 1 < len(diff_grid) and diff_grid[j + 1] == m:
                 j += 1
-            interval_s = _describe_numeric_run(lhs_name, thresholds, i, j)
-            bool_s = _render_bool_cubes(_quine_mccluskey(m, len(bool_atoms)), bool_atoms, names)
+            interval_s = _describe_numeric_run(lhs_name, thresholds, i, j, num_formats)
+            bool_s = _render_bool_cubes(_quine_mccluskey(m, len(bool_atoms)), bool_atoms, names, num_formats)
             if bool_s == "true":
                 clauses.append(interval_s)
             elif interval_s == "true":
@@ -736,17 +760,17 @@ def _minimize_xor_formula(
     # Single enum variable + booleans
     if len(enum_items) == 1 and not num_items and not rel_items:
         lhs, lits = enum_items[0]
-        lhs_name = render_tree(lhs, human=True, names=names)
+        lhs_name = render_tree(lhs, human=True, names=names, num_formats=num_formats)
         clauses = []
         for idx, m in enumerate(diff_grid):
             if m == 0:
                 continue
             if idx < len(lits):
-                enum_s = f"{lhs_name} == {render_tree(lits[idx], human=True, names=names)}"
+                enum_s = f"{lhs_name} == {render_tree(lits[idx], human=True, names=names, num_formats=num_formats)}"
             else:
-                excluded = ", ".join(render_tree(l, human=True, names=names) for l in lits)
+                excluded = ", ".join(render_tree(l, human=True, names=names, num_formats=num_formats) for l in lits)
                 enum_s = f"{lhs_name} not in [{excluded}]"
-            bool_s = _render_bool_cubes(_quine_mccluskey(m, len(bool_atoms)), bool_atoms, names)
+            bool_s = _render_bool_cubes(_quine_mccluskey(m, len(bool_atoms)), bool_atoms, names, num_formats)
             clauses.append(enum_s if bool_s == "true" else f"{bool_s} && {enum_s}")
         if len(clauses) <= 3:
             return " || ".join(clauses)
@@ -759,7 +783,7 @@ def _minimize_xor_formula(
         for idx, m in enumerate(diff_grid):
             if m == 0:
                 continue
-            bool_s = _render_bool_cubes(_quine_mccluskey(m, len(bool_atoms)), bool_atoms, names)
+            bool_s = _render_bool_cubes(_quine_mccluskey(m, len(bool_atoms)), bool_atoms, names, num_formats)
             clauses.append(rel_labels[idx] if bool_s == "true" else f"{bool_s} && {rel_labels[idx]}")
         if len(clauses) <= 3:
             return " || ".join(clauses)
@@ -778,16 +802,17 @@ def _synthesize_witness(
     grid1: list[int],
     grid2: list[int],
     names: Mapping[str, str] | None = None,
+    num_formats: Mapping[int, str] | None = None,
 ) -> tuple[str | None, tuple[tuple[str, object], ...] | None]:
-    num_cell_lists = [_numeric_cells(vs) for _, vs in num_items]
+    num_cell_lists = [_numeric_cells(vs, num_formats) for _, vs in num_items]
     enum_cell_lists = [_enum_cells(lits) for _, lits in enum_items]
     rel_cell_lists = [_rel_cells(pair, names) for pair in rel_items]
 
     best: tuple[int, int, int, int, str, tuple[tuple[str, object], ...] | None] | None = None
     cell_idx = 0
     n_rows = 1 << len(bool_atoms)
-    s1 = render_tree(t1, human=True, names=names)
-    s2 = render_tree(t2, human=True, names=names)
+    s1 = render_tree(t1, human=True, names=names, num_formats=num_formats)
+    s2 = render_tree(t2, human=True, names=names, num_formats=num_formats)
 
     for num_combo in product(*num_cell_lists) if num_cell_lists else [()]:
         for enum_combo in product(*enum_cell_lists) if enum_cell_lists else [()]:
@@ -809,20 +834,20 @@ def _synthesize_witness(
                             parts: list[str] = []
                             kv: dict[str, object] = {}
                             for i in range(len(num_items)):
-                                name = render_tree(num_items[i][0], human=True, names=names)
+                                name = render_tree(num_items[i][0], human=True, names=names, num_formats=num_formats)
                                 raw_v = num_combo[i][0]
                                 concrete_v: object = int(raw_v) if raw_v == int(raw_v) else raw_v
                                 parts.append(f"{name}={num_combo[i][1]}")
                                 kv[name] = concrete_v
                             for i in range(len(enum_items)):
-                                name = render_tree(enum_items[i][0], human=True, names=names)
+                                name = render_tree(enum_items[i][0], human=True, names=names, num_formats=num_formats)
                                 lit = enum_combo[i][0]
                                 parts.append(f"{name}={enum_combo[i][1]}")
                                 kv[name] = "__other__" if lit is None else lit[2]
                             for i in range(len(rel_items)):
                                 parts.append(rel_combo[i][1])
-                                l_name = render_tree(rel_items[i][0], human=True, names=names)
-                                r_name = render_tree(rel_items[i][1], human=True, names=names)
+                                l_name = render_tree(rel_items[i][0], human=True, names=names, num_formats=num_formats)
+                                r_name = render_tree(rel_items[i][1], human=True, names=names, num_formats=num_formats)
                                 sign = rel_combo[i][0]
                                 if sign < 0:
                                     kv.setdefault(l_name, 10)
@@ -834,7 +859,7 @@ def _synthesize_witness(
                                     kv.setdefault(l_name, 20)
                                     kv.setdefault(r_name, 10)
                             for i, atom in enumerate(bool_atoms):
-                                name = render_tree(atom, human=True, names=names)
+                                name = render_tree(atom, human=True, names=names, num_formats=num_formats)
                                 bval = bool((r >> i) & 1)
                                 parts.append(f"{name}={'true' if bval else 'false'}")
                                 kv[name] = bval
