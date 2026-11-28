@@ -24,7 +24,7 @@ from dataclasses import dataclass
 from decimal import Decimal, localcontext
 from fractions import Fraction
 from itertools import product
-from math import floor
+from math import floor, prod
 
 from .normalize import render_tree
 
@@ -406,6 +406,36 @@ def _coords_identical(
     return True
 
 
+def _essential_thresholds(
+    grid: list[int], dims: list[int], axis: int, values: list[Number]
+) -> tuple[list[Number], list[int]]:
+    essential = [
+        t for t in range(len(values))
+        if not _coords_identical(grid, dims, axis, (2 * t, 2 * t + 1, 2 * t + 2))
+    ]
+    coords = [0] + [c for t in essential for c in (2 * t + 1, 2 * t + 2)]
+    return [values[t] for t in essential], coords
+
+
+def _essential_literals(
+    grid: list[int], dims: list[int], axis: int, literals: list[tuple]
+) -> tuple[list[tuple], list[int]]:
+    other = len(literals)
+    essential = [i for i in range(other) if not _coords_identical(grid, dims, axis, (i, other))]
+    return [literals[i] for i in essential], [*essential, other]
+
+
+def _slice_axis(grid: list[int], dims: list[int], axis: int, coords: list[int]) -> list[int]:
+    inner = prod(dims[axis + 1 :])
+    block = dims[axis] * inner
+    return [
+        mask
+        for base in range(0, len(grid), block)
+        for coord in coords
+        for mask in grid[base + coord * inner : base + (coord + 1) * inner]
+    ]
+
+
 def semantic_fingerprint(tree: tuple) -> SemanticFingerprint | None:
     """Compute a provably canonical semantic fingerprint for `tree`."""
     if not tree:
@@ -415,90 +445,44 @@ def semantic_fingerprint(tree: tuple) -> SemanticFingerprint | None:
         return None
 
     bool_atoms, num_items, enum_items, rel_items = domain
-
-    changed = True
     grid = _evaluate_grid(tree, bool_atoms, num_items, enum_items, rel_items)
-    while changed:
-        changed = False
+    dims = (
+        [2 * len(vs) + 1 for _, vs in num_items]
+        + [len(lits) + 1 for _, lits in enum_items]
+        + [3] * len(rel_items)
+    )
 
-        if bool_atoms:
-            keep_b = [
-                i for i in range(len(bool_atoms))
-                if not _bool_var_is_vacuous(grid, len(bool_atoms), i)
-            ]
-            if len(keep_b) < len(bool_atoms):
-                grid = [_project_bool_bitmask(m, len(bool_atoms), keep_b) for m in grid]
-                bool_atoms = [bool_atoms[i] for i in keep_b]
-                changed = True
+    keep_b = [
+        i for i in range(len(bool_atoms))
+        if not _bool_var_is_vacuous(grid, len(bool_atoms), i)
+    ]
+    num_cuts = [_essential_thresholds(grid, dims, i, vs) for i, (_, vs) in enumerate(num_items)]
+    enum_cuts = [
+        _essential_literals(grid, dims, len(num_items) + i, lits)
+        for i, (_, lits) in enumerate(enum_items)
+    ]
+    rel_start = len(num_items) + len(enum_items)
+    rel_coords = [
+        [0] if _coords_identical(grid, dims, rel_start + i, (0, 1, 2)) else [0, 1, 2]
+        for i in range(len(rel_items))
+    ]
 
-        dims = (
-            [2 * len(vs) + 1 for _, vs in num_items]
-            + [len(lits) + 1 for _, lits in enum_items]
-            + [3] * len(rel_items)
-        )
-
-        if num_items:
-            new_num_items: list[tuple[tuple, list[Number]]] = []
-            num_changed = False
-            for dim_idx, (lhs, vs) in enumerate(num_items):
-                kept_vs: list[Number] = []
-                for t_idx, v in enumerate(vs):
-                    c_lo, c_pt, c_hi = 2 * t_idx, 2 * t_idx + 1, 2 * t_idx + 2
-                    if not _coords_identical(grid, dims, dim_idx, (c_lo, c_pt, c_hi)):
-                        kept_vs.append(v)
-                    else:
-                        num_changed = True
-                if kept_vs:
-                    new_num_items.append((lhs, kept_vs))
-                else:
-                    num_changed = True
-            if num_changed:
-                num_items = new_num_items
-                grid = _evaluate_grid(tree, bool_atoms, num_items, enum_items, rel_items)
-                changed = True
-                continue
-
-        if enum_items:
-            new_enum_items: list[tuple[tuple, list[tuple]]] = []
-            enum_changed = False
-            for e_idx, (lhs, lits) in enumerate(enum_items):
-                dim_idx = len(num_items) + e_idx
-                other_coord = len(lits)
-                kept_lits: list[tuple] = []
-                for l_idx, lit in enumerate(lits):
-                    if not _coords_identical(grid, dims, dim_idx, (l_idx, other_coord)):
-                        kept_lits.append(lit)
-                    else:
-                        enum_changed = True
-                if kept_lits:
-                    new_enum_items.append((lhs, kept_lits))
-                else:
-                    enum_changed = True
-            if enum_changed:
-                enum_items = new_enum_items
-                grid = _evaluate_grid(tree, bool_atoms, num_items, enum_items, rel_items)
-                changed = True
-                continue
-
-        if rel_items:
-            new_rel_items: list[tuple[tuple, tuple]] = []
-            rel_changed = False
-            for r_idx, pair in enumerate(rel_items):
-                dim_idx = len(num_items) + len(enum_items) + r_idx
-                if _coords_identical(grid, dims, dim_idx, (0, 1, 2)):
-                    rel_changed = True
-                else:
-                    new_rel_items.append(pair)
-            if rel_changed:
-                rel_items = new_rel_items
-                grid = _evaluate_grid(tree, bool_atoms, num_items, enum_items, rel_items)
-                changed = True
+    # Redundancy is a property of the function, so cutting one axis never changes another
+    kept_coords = [c for _, c in num_cuts] + [c for _, c in enum_cuts] + rel_coords
+    for axis, coords in enumerate(kept_coords):
+        grid = _slice_axis(grid, dims, axis, coords)
+        dims[axis] = len(coords)
+    grid = [_project_bool_bitmask(m, len(bool_atoms), keep_b) for m in grid]
 
     return SemanticFingerprint(
-        bool_atoms=tuple(bool_atoms),
-        num_thresholds=tuple((lhs, tuple(vs)) for lhs, vs in num_items),
-        enum_literals=tuple((lhs, tuple(lits)) for lhs, lits in enum_items),
-        rel_pairs=tuple(rel_items),
+        bool_atoms=tuple(bool_atoms[i] for i in keep_b),
+        num_thresholds=tuple(
+            (lhs, tuple(vs)) for (lhs, _), (vs, _) in zip(num_items, num_cuts) if vs
+        ),
+        enum_literals=tuple(
+            (lhs, tuple(lits)) for (lhs, _), (lits, _) in zip(enum_items, enum_cuts) if lits
+        ),
+        rel_pairs=tuple(pair for pair, coords in zip(rel_items, rel_coords) if len(coords) > 1),
         truth_vector=tuple(grid),
     )
 

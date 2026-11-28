@@ -33,9 +33,6 @@ def both(*terms):
     return ("and", *terms)
 
 
-LOST = pytest.mark.xfail(strict=True, reason="dropping a whole variable re-evaluates its comparisons as false")
-
-
 def flipped_by_flag(term):
     return either(both(FLAG, ("not", term)), both(("not", FLAG), term))
 
@@ -131,15 +128,17 @@ def test_values_around_a_large_limit_stay_apart(limit):
     "tautology",
     [
         either(FLAG, ("not", FLAG)),
-        pytest.param(either(num(">", 5), num("<=", 5)), marks=LOST),
-        pytest.param(either(text("==", "a"), text("!=", "a")), marks=LOST),
-        pytest.param(either(rel("<"), rel(">=")), marks=LOST),
+        either(num(">", 5), num("<=", 5)),
+        either(text("==", "a"), text("!=", "a")),
+        either(rel("<"), rel(">=")),
+        either(("null_test", "strict", X), ("not", ("null_test", "strict", X))),
     ],
 )
 def test_condition_that_never_matters_leaves_no_essential_atom(tautology):
     fingerprint = p.semantic_fingerprint(both(attr("live"), tautology))
 
     assert fingerprint.essential_atoms == {attr("live")}
+    assert fingerprint.key() == p.semantic_fingerprint(attr("live")).key()
 
 
 @pytest.mark.parametrize(
@@ -147,11 +146,25 @@ def test_condition_that_never_matters_leaves_no_essential_atom(tautology):
     [
         (both(num(">", 1), either(num(">", 5), num("<=", 5))), {X}),
         (both(text("==", "a"), either(text("==", "b"), text("!=", "b"))), {S}),
-        pytest.param(both(rel("<"), either(rel("<", FLAG), rel(">=", FLAG))), {A, B}, marks=LOST),
+        (both(rel("<"), either(rel("<", FLAG), rel(">=", FLAG))), {A, B}),
+        (both(either(num(">", 1), num("<=", 1)), either(num(">", 5), num("==", 9))), {X}),
     ],
 )
 def test_redundant_split_of_a_value_is_removed(tree, essential):
     assert p.semantic_fingerprint(tree).essential_atoms == essential
+
+
+@pytest.mark.parametrize(
+    "noisy, plain",
+    [
+        (both(either(num(">", 1), num("<=", 1)), num(">", 5)), num(">", 5)),
+        (either(both(num(">", 3), num(">", 5)), both(num("<=", 3), num(">", 5))), num(">", 5)),
+        (both(text("==", "a"), either(text("==", "b"), text("!=", "b"))), text("==", "a")),
+        (both(rel("<"), either(rel("<", FLAG), rel(">=", FLAG))), rel("<")),
+    ],
+)
+def test_redundant_split_leaves_the_same_fingerprint(noisy, plain):
+    assert p.semantic_fingerprint(noisy).key() == p.semantic_fingerprint(plain).key()
 
 
 @pytest.mark.parametrize(
