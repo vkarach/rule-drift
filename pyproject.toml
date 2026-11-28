@@ -29,5 +29,8 @@ build-backend = "hatchling.build"
 [tool.hatch.build.targets.wheel]
 packages = ["src/ruledrift"]
 
+[tool.coverage.report]
+precision = 1
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
