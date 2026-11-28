@@ -13,3 +13,5 @@ dist/
 htmlcov/
 node_modules/
 reports/
+.ruledrift_cache/
+ruledrift-out/
