@@ -241,6 +241,26 @@ def test_receiver_keeps_its_own_name():
     assert finding.difference[0].startswith("missing term: allowed(self, user) (absent in b.py:1")
 
 
+def two_objects(file, *terms):
+    return named(file, ["a", "b"], ("attr", "$0", "ok"), ("attr", "$1", "ok"), *terms)
+
+
+def test_comparison_of_one_attribute_on_two_objects_names_both():
+    left, right = ("attr", "$0", "x"), ("attr", "$1", "x")
+    (finding,) = detect(
+        [two_objects("a.py", ("cmp", "<", left, right)), two_objects("b.py", ("cmp", "<=", left, right))]
+    )
+
+    assert finding.difference[0] == "comparison differs: a.x < b.x (a.py:1) vs a.x <= b.x (b.py:1)"
+    assert "a.x == b.x" in report_text(finding)
+
+
+def test_witness_tells_two_objects_with_one_attribute_apart():
+    (finding,) = detect([two_objects("a.py", ("attr", "$0", "x")), two_objects("b.py")])
+
+    assert finding.difference[-1] == "witness: a.ok=true, b.ok=true, x=false"
+
+
 def test_renaming_flips_a_comparison_to_keep_operand_order():
     renamed = _rename_and_sort(("cmp", "<", ("var", "a"), ("var", "b")), {"a": "$1", "b": "$0"})
 

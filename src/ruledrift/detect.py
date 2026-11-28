@@ -29,6 +29,7 @@ from .normalize import (
     has_domain_anchor,
     normalize_with_names,
     render_tree,
+    shared_attribute_marks,
 )
 from .prover import (
     SemanticFingerprint,
@@ -318,9 +319,10 @@ def _pair_drift(
     max_extra_terms: int = 1,
 ) -> tuple[str, str | tuple, str | None, tuple, tuple, dict[str, str]] | None:
     """Return `(kind, detail, witness, aligned_t1, aligned_t2, names)` if c1 and c2 are drifted copies."""
+    marks = shared_attribute_marks(c1.tree, c2.tree)
     for a1, a2, rename1, rename2 in _iter_var_alignments(c1.tree, c2.tree):
-        names1 = {rename1.get(var, var): name for var, name in c1.names.items()}
-        names2 = {rename2.get(var, var): name for var, name in c2.names.items()}
+        names1 = marks | {rename1.get(var, var): name for var, name in c1.names.items()}
+        names2 = marks | {rename2.get(var, var): name for var, name in c2.names.items()}
         res = _check_aligned_pair_drift(
             a1,
             a2,
