@@ -7,6 +7,7 @@ from . import pipeline, repro, risk
 from .cache import Cache
 from .report.compare_report import names_for, to_compare, to_compare_json
 from .report.agent_report import to_agent
+from .experiment.run import run_experiment
 from .report.json_report import to_json
 from .report.sarif_report import to_sarif
 from .report.text_report import not_checked, to_text, use_color
@@ -24,6 +25,8 @@ def main(argv: list[str] | None = None) -> int:
     check.add_argument("--base", metavar="REV", help="judge only findings touched since this git revision")
     check.add_argument("--no-cache", action="store_true", help="parse every file again")
     check.add_argument("--verify-repro", action="store_true", help="run twice without the cache and compare report.json")
+    check.add_argument("--experiment", action="store_true",
+                       help="run the project tests and probes from experiment.toml in a temporary copy")
     check.add_argument("--format", choices=["text", "agent"], default="text", help="console output style")
     compare = sub.add_parser("compare", help="compare two projects or files side by side")
     compare.add_argument("path_a", type=Path)
@@ -40,6 +43,8 @@ def main(argv: list[str] | None = None) -> int:
         cfg = config_mod.load(args.path, args.config)
         cache = None if args.no_cache or args.verify_repro else Cache(project_dir(args.path), cfg)
         report = pipeline.run(args.path, cfg, args.base, cache, on_unreadable=_cannot_read)
+        if args.experiment:  # runs project code, so only on request
+            report.experiment = run_experiment(args.path, report.findings)
         if cache:
             _save(cache)
         report_file = args.out / "report.json"
@@ -101,6 +106,7 @@ def _rerun_args(args: argparse.Namespace) -> list[str]:
     # every option that changes report.json has to be repeated here
     extra = ["--config", str(args.config)] if args.config else []
     extra += [f"--base={args.base}"] if args.base else []
+    extra += ["--experiment"] if args.experiment else []
     return [str(args.path), "--no-cache", *extra]
 
 
