@@ -40,7 +40,9 @@ def test_equal_sides_say_no_difference(tmp_path, capsys):
 
 
 def test_full_paths_only_when_folder_names_clash():
-    assert names_for(Path("old/patch"), Path("new/patch")) == ("old/patch", "new/patch")
+    old = Path("old/patch")
+    new = Path("new/patch")
+    assert names_for(old, new) == (str(old), str(new))
     assert names_for(Path("x/patch_a"), Path("y/patch_b")) == ("patch_a", "patch_b")
 
 
