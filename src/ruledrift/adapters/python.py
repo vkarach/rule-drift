@@ -1,5 +1,6 @@
 from ast import literal_eval
 from collections.abc import Iterator
+from math import isfinite
 
 from tree_sitter import Node, Tree
 
@@ -9,6 +10,7 @@ _CONDITIONS = {
     "attribute", "boolean_operator", "call", "comparison_operator", "identifier", "not_operator",
 }
 _LITERALS = {"false", "float", "integer", "none", "string", "true"}
+_COMPARISON_OPERATORS = {"==", "!=", "<", "<=", ">", ">="}
 _SCOPES = frozenset({
     "class_definition", "dictionary_comprehension", "function_definition",
     "generator_expression", "lambda", "list_comprehension", "set_comprehension",
@@ -148,7 +150,7 @@ def _condition_tree(
         name = _text(node, source)
         if name in local_names:
             return bindings.setdefault(name, f"${len(bindings)}")
-        return ("name", name)
+        return ("global", name)
     if node.type == "attribute":
         return ("attr", term(node.child_by_field_name("object")), _text(node.child_by_field_name("attribute"), source))
     if node.type == "boolean_operator":
@@ -157,11 +159,16 @@ def _condition_tree(
     if node.type == "not_operator":
         return ("not", term(node.child_by_field_name("argument")))
     if node.type == "comparison_operator":
-        parts = tuple(term(child) if child.is_named else child.type for child in node.children if not child.is_extra)
-        return ("compare", *parts)
+        operands = [term(child) for child in node.named_children if not child.is_extra]
+        operators = node.children_by_field_name("operators")
+        comparisons = tuple(
+            ("cmp" if operator.type in _COMPARISON_OPERATORS else "predicate", operator.type, left, right)
+            for operator, (left, right) in zip(operators, zip(operands, operands[1:]), strict=True)
+        )
+        return comparisons[0] if len(comparisons) == 1 else ("and", *comparisons)
     if node.type == "call":
         callee = node.child_by_field_name("function")
-        function = ("name", _text(callee, source)) if callee.type == "identifier" else term(callee)
+        function = _text(callee, source) if callee.type == "identifier" else term(callee)
         arguments = node.child_by_field_name("arguments")
         if arguments.type == "argument_list":
             return ("call", function, *(term(child) for child in arguments.named_children if not child.is_extra))
@@ -169,10 +176,8 @@ def _condition_tree(
     if node.type == "keyword_argument":
         name = _text(node.child_by_field_name("name"), source)
         return ("keyword", name, term(node.child_by_field_name("value")))
-    if node.type in _LITERALS:
-        value = _string_value(node, source) if node.type == "string" else _text(node, source)
-        if value is not None:
-            return ("literal", node.type, value)
+    if node.type in _LITERALS or node.type == "unary_operator":
+        return _literal(node, source)
     # Keep unsupported terms intact so a supported surrounding condition still reaches the detector.
     return ("expr", _text(node, source))
 
@@ -186,6 +191,26 @@ def _string_value(node: Node, source: bytes) -> str | None:
     except (SyntaxError, ValueError):
         pass
     return None
+
+
+def _literal(node: Node, source: bytes) -> tuple:
+    text = _text(node, source)
+    if node.type == "string":
+        value = _string_value(node, source)
+        return ("lit", "str", value) if value is not None else ("expr", text)
+    try:
+        value = literal_eval(text)
+    except (SyntaxError, ValueError):
+        return ("expr", text)
+    if value is None:
+        return ("lit", "null", None)
+    if isinstance(value, bool):
+        return ("lit", "bool", value)
+    if isinstance(value, int):
+        return ("lit", "int", value)
+    if isinstance(value, float) and isfinite(value):
+        return ("lit", "float", value)
+    return ("expr", text)
 
 
 def _text(node: Node | None, source: bytes) -> str:

@@ -6,6 +6,7 @@ import pytest
 from fixtures.fragments import PATCH_B, READY_NOT_HOLD
 
 from ruledrift.adapters.python import extract
+from ruledrift.detect import detect
 from ruledrift.model import Location
 from ruledrift.parsing import parse
 
@@ -41,8 +42,8 @@ def test_registration_rule_matches_with_different_parameter_names():
     assert (web.bindings, mobile.bindings) == ((("$0", "applicant"),), (("$0", "candidate"),))
     assert web.tree == mobile.tree == (
         "and",
-        ("and", ("attr", "$0", "email_verified"), ("compare", ("attr", "$0", "age"), ">=", ("literal", "integer", "18"))),
-        ("compare", ("attr", "$0", "status"), "==", ("literal", "string", "pending")),
+        ("and", ("attr", "$0", "email_verified"), ("cmp", ">=", ("attr", "$0", "age"), ("lit", "int", 18))),
+        ("cmp", "==", ("attr", "$0", "status"), ("lit", "str", "pending")),
     )
 
 
@@ -60,6 +61,22 @@ def test_condition_changes_remain_visible(changed):
     original, modified = extract("rules.py", parse("python", source), source)
 
     assert original.tree != modified.tree
+
+
+def test_numeric_comparison_drift_reaches_detector():
+    source = b"""checks = {
+    'web': lambda a: a.verified and 18 <= a.age,
+    'mobile': lambda a: a.verified and 21 <= a.age,
+}
+"""
+
+    fragments = extract("rules.py", parse("python", source), source)
+    [finding] = detect(fragments)
+
+    assert finding.rule == "RD002"
+    assert finding.risk == "HIGH"
+    assert finding.locations == tuple(fragments)
+    assert "18" in finding.difference[0] and "21" in finding.difference[0]
 
 
 def test_multiline_condition_keeps_utf8_byte_offsets_and_ignores_comments():
@@ -85,7 +102,7 @@ def test_local_assignment_is_normalized_but_called_function_name_is_kept():
     [fragment] = extract("rules.py", parse("python", source), source)
 
     assert fragment.bindings == (("$0", "ready"), ("$1", "order"), ("$2", "limit"))
-    assert fragment.tree == ("and", "$0", ("call", ("name", "can_dispatch"), "$1", ("keyword", "minimum", "$2")))
+    assert fragment.tree == ("and", "$0", ("call", "can_dispatch", "$1", ("keyword", "minimum", "$2")))
 
 
 def test_single_parameter_condition_keeps_tuple_tree():
