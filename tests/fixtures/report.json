@@ -1,6 +1,7 @@
 {
   "base": "",
   "config_hash": "0000000000000000000000000000000000000000000000000000000000000000",
+  "experiment": null,
   "findings": [
     {
       "difference": [],

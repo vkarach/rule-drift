@@ -1,7 +1,7 @@
 import json
 from dataclasses import asdict
 
-from ..model import Finding, Fragment, Location, Report
+from ..model import Experiment, Finding, Fragment, Location, PathResult, Report
 
 
 def to_json(report: Report) -> str:
@@ -34,4 +34,7 @@ def from_json(text: str) -> Report:
         })
         for f in d["findings"]
     ]
+    if experiment := d.get("experiment"):
+        paths = tuple(PathResult(**p) for p in experiment["paths"])
+        d["experiment"] = Experiment(**{**experiment, "paths": paths})
     return Report(**d)
