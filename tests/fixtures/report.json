@@ -1,0 +1,24 @@
+{
+  "config_hash": "0000000000000000000000000000000000000000000000000000000000000000",
+  "findings": [
+    {
+      "difference": [],
+      "edits_required": 3,
+      "hint": "Extract the rule into one function and call it from portal, api and batch.",
+      "id": "sample-rd001",
+      "ignored": false,
+      "introduced_by_patch": false,
+      "locations": [
+        {"end_line": 4, "file": "dispatch.py", "start_line": 4},
+        {"end_line": 5, "file": "dispatch.py", "start_line": 5},
+        {"end_line": 6, "file": "dispatch.py", "start_line": 6}
+      ],
+      "risk": "MEDIUM",
+      "rule": "RD001"
+    }
+  ],
+  "input_hash": "1111111111111111111111111111111111111111111111111111111111111111",
+  "risk": "MEDIUM",
+  "skipped": [],
+  "tool_version": "0.1.0"
+}
