@@ -39,15 +39,18 @@ def test_javascript_patch_b_has_three_fragments_in_source_order():
     assert extract(source) == expected
 
 
-def test_javascript_patch_b_uses_the_same_detector_as_python():
+def test_same_rule_in_javascript_and_python_is_reported_per_language():
     python = PATCH_B_PY.read_bytes()
     fragments = adapters.extract("python", "dispatch.py", parse("python", python), python)
     fragments += extract(PATCH_B_JS.read_bytes())
 
-    [finding] = detect(fragments)
+    findings = detect(fragments)
 
-    assert (finding.rule, finding.risk, finding.edits_required) == ("RD001", "MEDIUM", 6)
-    assert [fragment.language for fragment in finding.locations] == ["javascript"] * 3 + ["python"] * 3
+    assert [(finding.rule, finding.risk, finding.edits_required) for finding in findings] == [("RD001", "MEDIUM", 3)] * 2
+    assert sorted([fragment.language for fragment in finding.locations] for finding in findings) == [
+        ["javascript"] * 3,
+        ["python"] * 3,
+    ]
 
 
 def test_cli_reports_javascript_patch_b(tmp_path, capsys):
