@@ -9,10 +9,10 @@ import json
 
 from ruledrift import risk
 from ruledrift.detect import detect
-from ruledrift.model import Fragment, Location
+from ruledrift.hints import build_hint
+from ruledrift.model import Fragment, Location, Report
 from ruledrift.report.json_report import to_json
 from ruledrift.report.text_report import to_text
-from ruledrift.model import Report
 
 try:
     from tests.fixtures.fragments import PATCH_B, READY_NOT_HOLD
@@ -158,16 +158,18 @@ def test_case13_repeated_existence_check_not_reported():
     assert detect([_frag("a.js", 1, "f1", ex), _frag("b.js", 2, "f2", ex)]) == []
 
 
-def test_case7_and_case16_base_marks_rd003_and_names_existing_location():
+def test_detect_never_assigns_rd003_and_hint_names_existing_location_for_pipeline():
     existing = _frag("portal.py", 12, "portal", READY_NOT_HOLD)
     added = _frag("new_batch.py", 4, "batch", READY_NOT_HOLD)
-    findings = detect([existing, added], changed_lines={"new_batch.py": {4}})
+    findings = detect([existing, added])
     assert len(findings) == 1
-    f = findings[0]
-    assert f.rule == "RD003"
-    assert f.introduced_by_patch is True
-    assert "portal.py:12" in f.hint
-    assert "new_batch.py:4" in f.hint
+    assert findings[0].rule == "RD001"
+    assert findings[0].introduced_by_patch is False
+
+    # Pipeline can call build_hint with touched_mask when upgrading a finding to RD003 (Case 16)
+    hint = build_hint("RD003", [existing, added], (), touched_mask=[False, True])
+    assert "portal.py:12" in hint
+    assert "new_batch.py:4" in hint
 
 
 def test_case17_ignore_list_marks_ignored_and_lowers_overall_risk():

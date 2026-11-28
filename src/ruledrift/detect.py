@@ -4,19 +4,20 @@
 - RD002 (risk from risk.for_rule): drifted copies sharing 2+ terms (extra/missing term)
   OR 2+ term copies differing in one comparison on the same operand (with directional
   deterministic counterexample witness).
-- RD003 (risk from risk.for_rule): when `--base` changed_lines is provided and a patch
-  adds a new copy of an already-existing rule.
+
+Note: RD003 (patch adds a copy of an existing rule) is assigned by `pipeline.py`
+when comparing against `--base`.
 """
 
 from __future__ import annotations
 
 import hashlib
 from dataclasses import dataclass
-from typing import Iterable, Mapping, Sequence
+from typing import Iterable, Sequence
 
 from . import risk as risk_mod
 from .hints import build_hint
-from .model import RISK_ORDER, Finding, Fragment, Location, Risk
+from .model import RISK_ORDER, Finding, Fragment
 from .normalize import count_terms, normalize, render_tree
 
 
@@ -52,14 +53,6 @@ class _UnionFind:
                 self.parent[rb] = ra
             else:
                 self.parent[ra] = rb
-
-
-def _risk_for_rule(rule: str) -> Risk:
-    """Delegate risk lookup to Dev C's `risk.for_rule(rule)` once available."""
-    for_rule = getattr(risk_mod, "for_rule", None)
-    if callable(for_rule):
-        return for_rule(rule)
-    return "HIGH" if rule == "RD002" else "MEDIUM"
 
 
 def _frag_sort_key(frag: Fragment) -> tuple[str, int, int, int, int, str]:
@@ -182,21 +175,13 @@ def _stable_finding_id(canonicals: Iterable[str]) -> str:
     return hashlib.sha256(payload).hexdigest()[:12]
 
 
-def _loc_touched(loc: Location, changed_lines: Mapping[str, set[int]]) -> bool:
-    lines = changed_lines.get(loc.file)
-    if not lines:
-        return False
-    return any(line in lines for line in range(loc.start_line, loc.end_line + 1))
-
-
 def detect(
     fragments: Sequence[Fragment],
     min_terms: int = 2,
     *,
     ignored_ids: set[str] | frozenset[str] = frozenset(),
-    changed_lines: Mapping[str, set[int]] | None = None,
 ) -> list[Finding]:
-    """Group duplicates and find drift. Stage 1 (A2), stage 2 (A3, A4), stage 3 (A5, A6)."""
+    """Group duplicates (RD001) and find drift (RD002). Stage 1 (A2), stage 2 (A3, A4), stage 3 (A5, A6)."""
     # 1. Normalize and filter by min_terms (applied last per Plan L141)
     eligible: list[_NormItem] = []
     for frag in fragments:
@@ -307,20 +292,8 @@ def detect(
                     enriched.add(diff)
             differences = sorted(enriched)
 
-        touched_mask: list[bool] | None = None
-        introduced = False
-        if changed_lines is not None:
-            touched_mask = [_loc_touched(f.loc, changed_lines) for f in frags]
-            introduced = any(touched_mask)
-
-        if is_drift:
-            rule = "RD002"
-        elif touched_mask is not None and any(touched_mask) and not all(touched_mask):
-            rule = "RD003"
-        else:
-            rule = "RD001"
-
-        finding_risk = _risk_for_rule(rule)
+        rule = "RD002" if is_drift else "RD001"
+        finding_risk = risk_mod.for_rule(rule)
         finding_id = _stable_finding_id(canonicals)
         ignored = finding_id in ignored_ids
         diff_tuple = tuple(differences)
@@ -328,7 +301,6 @@ def detect(
             rule=rule,
             fragments=frags,
             difference=diff_tuple,
-            touched_mask=touched_mask,
         )
 
         findings.append(
@@ -341,7 +313,6 @@ def detect(
                 edits_required=edits_required,
                 hint=hint,
                 ignored=ignored,
-                introduced_by_patch=introduced,
             )
         )
 
