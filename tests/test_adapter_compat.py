@@ -56,7 +56,9 @@ def test_dev_b_exact_registration_tuples_case6_duplicate_and_drift():
     assert len(drift) == 1
     assert drift[0].rule == "RD002"
     assert drift[0].risk == "HIGH"
-    assert drift[0].difference[0] == "comparison differs: age >= 18 vs age >= 21"
+    assert drift[0].difference[0] == (
+        "comparison differs: age >= 18 (registration.py:5) vs age >= 21 (registration.py:9)"
+    )
     assert "age = 18" in drift[0].difference[1]
 
 
@@ -113,7 +115,7 @@ def test_quine_mccluskey_exact_differential_formula_on_vip_and_boundary_bugs():
     assert sem.diff_formula == "hold && ready && vip"
 
     findings = detect([_frag("p.js", 1, "p", portal), _frag("a.js", 1, "a", api_buggy)])
-    assert findings[0].difference[0] == "diverges when: hold && ready && vip"
+    assert findings[0].difference[0] == "diverges when: hold && ready && vip [a.js:1 vs p.js:1]"
     assert findings[0].difference[1].startswith("witness: ")
 
     # 2. Boundary drift `paid && amount > 0` vs `paid && amount >= 1` -> exact interval `paid && 0 < amount < 1`!
@@ -162,7 +164,7 @@ def test_dev_b_expr_container_in_membership_dogfood_regression():
     drift = detect([_frag("web.py", 1, "web", roam_full), _frag("batch.py", 1, "batch", roam_miss)])
     assert len(drift) == 1
     assert drift[0].rule == "RD002"
-    assert drift[0].difference[0] == "diverges when: active && region == 'DE'"
+    assert drift[0].difference[0] == "diverges when: active && region == 'DE' [batch.py:1 vs web.py:1]"
     assert drift[0].difference[1].startswith("witness: ")
 
 
