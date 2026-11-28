@@ -89,7 +89,9 @@ def test_multiline_arrow_keeps_utf8_offsets_and_binding_names():
     assert fragment.bindings == (("$0", "ready"), ("$1", "order"))
     assert fragment.loc == Location("dispatch.js", 2, 3)
     assert fragment.span == (len(prefix), len(prefix) + len(expression))
-    assert fragment.tree == ("and", "$0", ("not", ("attr", "$1", "hold")))
+    assert fragment.tree == (
+        "and", ("destructured", "parameter[0].ready", "$0"), ("not", ("attr", "$1", "hold")),
+    )
 
 
 def test_local_aliases_are_renamed_but_call_names_are_preserved():

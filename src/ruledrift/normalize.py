@@ -203,6 +203,9 @@ def _canonicalize_raw(node: Any) -> tuple:
             return ("cmp", pred_op, _canonicalize_raw(node[2]), _canonicalize_raw(node[3]))
         return ("predicate", pred_op, _canonicalize_raw(node[2]), _canonicalize_raw(node[3]))
 
+    if tag in ("null_test", "destructured") and len(node) == 3:
+        return (tag, node[1], _canonicalize_raw(node[2]))
+
     if tag == "literal" and len(node) == 3:
         return _parse_dev_b_literal(node[1], node[2])
 
@@ -673,6 +676,10 @@ def _existence_target(term: tuple) -> tuple | None:
     """If `term` is an existence guard (`x` or `x != null`), return target `x`."""
     if term[0] in ("var", "attr"):
         return term
+    if term[0] == "not":
+        negated = term[1]
+        if negated[0] == "null_test" and negated[1] in ("identity", "nullish"):
+            return negated[2] if negated[2][0] in ("var", "attr") else None
     if term[0] == "cmp" and term[1] == "!=":
         if _is_lit(term[3]) and term[3][1] == "null" and term[2][0] in ("var", "attr"):
             return term[2]
@@ -696,7 +703,7 @@ def _accesses_member_of(node: tuple, target: tuple) -> bool:
         return _accesses_member_of(node[1], target)
     if tag in ("and", "or"):
         return any(_accesses_member_of(c, target) for c in node[1:])
-    if tag == "keyword":
+    if tag in ("keyword", "null_test"):
         return _accesses_member_of(node[2], target)
     if tag in ("add", "sub"):
         return _accesses_member_of(node[1], target) or _accesses_member_of(node[2], target)
@@ -715,9 +722,9 @@ def has_domain_anchor(node: tuple) -> bool:
     if not node:
         return False
     tag = node[0]
-    if tag in ("attr", "call", "sym", "opaque"):
+    if tag in ("attr", "call", "sym", "opaque", "destructured"):
         return True
-    if tag == "keyword":
+    if tag in ("keyword", "null_test"):
         return has_domain_anchor(node[2])
     if tag == "lit":
         return node[1] in ("int", "float", "str")
@@ -768,6 +775,12 @@ def render_tree(node: tuple, *, human: bool = False) -> str:
         return str(node[1])
     if tag == "keyword":
         return f"{node[1]}={render_tree(node[2], human=human)}"
+    if tag == "null_test":
+        operand = render_tree(node[2], human=human)
+        operator = {"identity": "is", "nullish": "==", "strict": "==="}[node[1]]
+        return f"({operand} {operator} {'None' if node[1] == 'identity' else 'null'})"
+    if tag == "destructured":
+        return f"destructured({node[1]}, {render_tree(node[2], human=human)})"
     if tag == "attr":
         base = render_tree(node[1], human=human)
         if human and _is_var(node[1]) and str(node[1][1]).startswith("$"):
@@ -824,7 +837,7 @@ def _collect_vars(node: tuple, out: set[str]) -> None:
     elif tag in ("and", "or"):
         for c in node[1:]:
             _collect_vars(c, out)
-    elif tag == "keyword":
+    elif tag in ("keyword", "null_test", "destructured"):
         _collect_vars(node[2], out)
     elif tag in ("cmp", "add", "sub"):
         _collect_vars(node[1] if tag != "cmp" else node[2], out)
@@ -851,6 +864,8 @@ def _var_contexts(node: tuple, target: str, path: str, acc: list[str]) -> None:
             _var_contexts(c, target, f"{path}.{tag}", acc)
     elif tag == "keyword":
         _var_contexts(node[2], target, f"{path}.kw({node[1]})", acc)
+    elif tag in ("null_test", "destructured"):
+        _var_contexts(node[2], target, f"{path}.{tag}({node[1]})", acc)
     elif tag in ("add", "sub"):
         _var_contexts(node[1], target, f"{path}.{tag}L", acc)
         _var_contexts(node[2], target, f"{path}.{tag}R", acc)
@@ -870,6 +885,8 @@ def _rename_and_sort(node: tuple, mapping: dict[str, str]) -> tuple:
         return ("call", fn, *(_rename_and_sort(a, mapping) for a in node[2:]))
     if tag == "keyword":
         return ("keyword", node[1], _rename_and_sort(node[2], mapping))
+    if tag in ("null_test", "destructured"):
+        return (tag, node[1], _rename_and_sort(node[2], mapping))
     if tag in ("add", "sub"):
         return (tag, _rename_and_sort(node[1], mapping), _rename_and_sort(node[2], mapping))
     if tag == "not":

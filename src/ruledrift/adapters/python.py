@@ -6,7 +6,7 @@ from typing import Literal
 from tree_sitter import Node, Tree
 
 from ..model import Fragment, Location
-from ._syntax import guard_group
+from ._syntax import boolean_operands, guard_group, if_context, syntax_tokens
 from ._syntax import source_text as _text
 from ._syntax import unwrap_parentheses as _unwrap
 from ._syntax import walk as _walk
@@ -21,7 +21,7 @@ _SCOPES = frozenset({
     "generator_expression", "lambda", "list_comprehension", "set_comprehension",
 })
 _TARGET_PATTERNS = {
-    "dictionary_splat_pattern", "list_pattern", "list_splat_pattern", "pattern_list", "tuple_pattern",
+    "as_pattern_target", "dictionary_splat_pattern", "list_pattern", "list_splat_pattern", "pattern_list", "tuple_pattern",
 }
 
 
@@ -32,6 +32,7 @@ def extract(file: str, tree: Tree, source: bytes) -> list[Fragment]:
     grouped_guards: set[Node] = set()
     for node in _walk(tree.root_node):
         form: Literal["accept", "reject"] = "accept"
+        context = []
         if node.type in {"return_statement", "if_statement"}:
             if node in grouped_guards:
                 grouped_guards.remove(node)
@@ -41,6 +42,9 @@ def extract(file: str, tree: Tree, source: bytes) -> list[Fragment]:
                 continue
             symbol = _text(scope.child_by_field_name("name"), source)
             if node.type == "if_statement":
+                context = if_context(node, scope)
+                if context is None:
+                    continue
                 group = guard_group(node, source, grouped_guards, _guard)
                 if group is None:
                     continue
@@ -58,10 +62,16 @@ def extract(file: str, tree: Tree, source: bytes) -> list[Fragment]:
         if not expressions:
             continue
         if scope not in locals_by_scope:
-            locals_by_scope[scope] = _local_names(scope, source)
+            locals_by_scope[scope] = _local_names(scope, source, locals_by_scope)
         bindings: dict[str, str] = {}
+        outer = [
+            _condition_tree(condition, source, locals_by_scope[scope], bindings)
+            for condition, _ in context
+        ]
         terms = [_condition_tree(expression, source, locals_by_scope[scope], bindings) for expression in expressions]
         condition = terms[0] if len(terms) == 1 else ("or", *terms)
+        if outer:
+            condition = ("and", *(term if positive else ("not", term) for term, (_, positive) in zip(outer, context)), condition)
         if isinstance(condition, str):
             condition = ("name", condition)
         first, last = expressions[0], expressions[-1]
@@ -90,7 +100,7 @@ def _accept_condition(expression: Node | None) -> tuple[Node, ...]:
     return (expression,)
 
 
-def _guard(node: Node, source: bytes) -> tuple[Node, str] | None:
+def _guard(node: Node, source: bytes) -> tuple[Node, str | tuple] | None:
     if node.type != "if_statement" or node.has_error or node.child_by_field_name("alternative") is not None:
         return None
     condition = node.child_by_field_name("condition")
@@ -102,7 +112,7 @@ def _guard(node: Node, source: bytes) -> tuple[Node, str] | None:
         return None
     statement = statements[0]
     if statement.type == "raise_statement":
-        return condition, _text(statement, source)
+        return condition, syntax_tokens(statement, source)
     if statement.type == "return_statement":
         value = _return_value(statement)
         if value is not None and (outcome := _unwrap(value).type) in {"false", "none", "true"}:
@@ -135,8 +145,13 @@ def _lambda_symbol(node: Node, source: bytes) -> str:
     return ""
 
 
-def _local_names(scope: Node, source: bytes) -> set[str]:
-    names: set[str] = set()
+def _local_names(scope: Node, source: bytes, cache: dict[Node, set[str]]) -> set[str]:
+    if scope in cache:
+        return cache[scope]
+    enclosing = scope.parent
+    while enclosing is not None and enclosing.type not in {"function_definition", "lambda"}:
+        enclosing = enclosing.parent
+    names = _local_names(enclosing, source, cache).copy() if enclosing is not None else set()
     external_names: set[str] = set()
     parameters = scope.child_by_field_name("parameters")
     if parameters is not None:
@@ -153,9 +168,14 @@ def _local_names(scope: Node, source: bytes) -> set[str]:
                 names.update(_bound_names(node.child_by_field_name("left"), source))
             elif node.type == "named_expression":
                 names.update(_bound_names(node.child_by_field_name("name"), source))
-            elif node.type in {"global_statement", "nonlocal_statement"}:
+            elif node.type == "with_item":
+                value = node.child_by_field_name("value")
+                if value is not None and value.type == "as_pattern":
+                    names.update(_bound_names(value.child_by_field_name("alias"), source))
+            elif node.type == "global_statement":
                 external_names.update(_text(child, source) for child in node.named_children)
-    return names - external_names
+    cache[scope] = names - external_names
+    return cache[scope]
 
 
 def _bound_names(target: Node | None, source: bytes) -> Iterator[str]:
@@ -184,14 +204,14 @@ def _condition_tree(
         return ("attr", term(node.child_by_field_name("object")), _text(node.child_by_field_name("attribute"), source))
     if node.type == "boolean_operator":
         operator = node.child_by_field_name("operator").type
-        return (operator, term(node.child_by_field_name("left")), term(node.child_by_field_name("right")))
+        return (operator, *(term(child) for child in boolean_operands(node, operator)))
     if node.type == "not_operator":
         return ("not", term(node.child_by_field_name("argument")))
     if node.type == "comparison_operator":
         operands = [term(child) for child in node.named_children if not child.is_extra]
         operators = node.children_by_field_name("operators")
         comparisons = tuple(
-            ("cmp" if operator.type in _COMPARISON_OPERATORS else "predicate", operator.type, left, right)
+            _comparison(operator.type, left, right)
             for operator, (left, right) in zip(operators, zip(operands, operands[1:]), strict=True)
         )
         return comparisons[0] if len(comparisons) == 1 else ("and", *comparisons)
@@ -209,6 +229,15 @@ def _condition_tree(
         return _literal(node, source)
     # Keep unsupported terms intact so a supported surrounding condition still reaches the detector.
     return ("expr", _text(node, source))
+
+
+def _comparison(operator: str, left: tuple | str, right: tuple | str) -> tuple:
+    if operator in {"is", "is not"}:
+        null = ("lit", "null", None)
+        if null in (left, right):
+            test = ("null_test", "identity", right if left == null else left)
+            return ("not", test) if operator == "is not" else test
+    return ("cmp" if operator in _COMPARISON_OPERATORS else "predicate", operator, left, right)
 
 
 def _string_value(node: Node, source: bytes) -> str | None:
