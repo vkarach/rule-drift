@@ -52,7 +52,8 @@ def to_text(report: Report, fail_on: str = "MEDIUM", color: bool = False) -> str
     older = [f for f in report.findings if f.ignored or (report.base and not f.introduced_by_patch)]
     judged = [f for f in report.findings if f not in older]
     if count := len(report.unreadable):  # an incomplete check is never a pass
-        verdict = not_checked(f"{count} {'path' if count == 1 else 'paths'} could not be read", color).rstrip("\n")
+        paths = "path" if count == 1 else "paths"
+        verdict = _paint("INCOMPLETE CHECK", "yellow", color) + f", not a pass: {count} {paths} could not be read"
     elif RISK_ORDER[report.risk] >= RISK_ORDER[fail_on]:
         verdict = _paint("✗ BLOCKED", "red", color) + f" — {_plural(len(judged), 'problem')}, merge not allowed"
     elif judged:
@@ -68,7 +69,7 @@ def to_text(report: Report, fail_on: str = "MEDIUM", color: bool = False) -> str
         for f in older:
             note = "ignored" if f.ignored else "not touched by this patch"
             lines.append(_paint(f"   {f.rule} · {f.risk}  {_where(f)}  ({note})", "dim", color))
-    lines[1:1] = [f"   cannot read: {path}" for path in report.unreadable]
+    lines[1:1] = [f"  cannot read: {path}" for path in report.unreadable]
     if report.skipped:
         lines += ["", "Partially parsed (syntax errors): " + ", ".join(report.skipped)]
 

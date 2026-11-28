@@ -62,8 +62,8 @@ def test_clean_result_with_an_unreadable_file_is_not_a_pass(project, deny, capsy
     deny(project / "b.py")
     assert check(project)[0] == 2
     output = capsys.readouterr().out
-    assert output.startswith("! NOT CHECKED — 1 path could not be read\n")
-    assert "   cannot read: b.py" in output
+    assert output.startswith("INCOMPLETE CHECK, not a pass: 1 path could not be read\n")
+    assert "  cannot read: b.py" in output
 
 
 def test_every_unreadable_file_is_listed(project, deny, capsys):
