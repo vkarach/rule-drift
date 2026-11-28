@@ -44,9 +44,11 @@ def files_at(folder: Path, commit: str, select: Callable[[Iterable[str]], list[s
     return list(zip(paths, _contents(folder, [blobs[path] for path in paths]), strict=True))
 
 
-def changed_lines(folder: Path, commit: str) -> Changes:
-    changes = _parse(_output(folder, *DIFF, commit, "--", "."))
-    untracked = _output(folder, "ls-files", "--others", "--exclude-standard", "-z", "--", ".")
+def changed_lines(folder: Path, commit: str, skip: Iterable[str] = ()) -> Changes:
+    # git aborts on a file it cannot open, so unreadable paths are left out
+    paths = [".", *(f":(exclude,literal){path}" for path in skip)]
+    changes = _parse(_output(folder, *DIFF, commit, "--", *paths))
+    untracked = _output(folder, "ls-files", "--others", "--exclude-standard", "-z", "--", *paths)
     for file in filter(None, untracked.split("\0")):
         changes[file] = [(1, sys.maxsize)]
     return changes
