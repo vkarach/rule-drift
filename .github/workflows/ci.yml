@@ -1,0 +1,52 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    outputs:
+      coverage: ${{ steps.badge.outputs.json }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "0.13.10"
+          python-version: "3.12"
+      - name: Run tests with branch coverage
+        run: uv run --locked --group metrics coverage run --branch --source=src/ruledrift -m pytest
+      - name: Show missing lines
+        run: uv run --locked --group metrics coverage report --show-missing
+      - name: Build the coverage badge
+        id: badge
+        run: |
+          uv run --locked --group metrics coverage json -o "$RUNNER_TEMP/coverage.json"
+          badge="$(uv run --locked --group metrics python tools/coverage_badge.py "$RUNNER_TEMP/coverage.json")"
+          echo "json=$badge" >> "$GITHUB_OUTPUT"
+
+  coverage-badge:
+    if: github.event_name == 'push'
+    needs: tests
+    runs-on: ubuntu-24.04
+    concurrency: coverage-badge
+    permissions:
+      contents: write
+    steps:
+      - name: Publish to the badges branch
+        env:
+          BADGE: ${{ needs.tests.outputs.coverage }}
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q .
+          printf '%s\n' "$BADGE" > coverage.json
+          git add coverage.json
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -qm 'Update coverage badge'
+          git push -qf "https://x-access-token:$TOKEN@github.com/$GITHUB_REPOSITORY.git" HEAD:badges
