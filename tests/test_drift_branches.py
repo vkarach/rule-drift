@@ -45,3 +45,30 @@ def test_real_drift_is_still_found(tmp_path):
         "def batch(o):\n    return o.ready and not o.hold\n"
     )
     assert _rules(tmp_path, code) == ["RD002"]
+
+
+def test_branches_of_one_function_are_not_drift(tmp_path):
+    # the nested filters inherit the outer if, so they look like near copies of it
+    code = (
+        "def split(items, mask, rule):\n"
+        "    if mask is not None and any(mask) and not all(mask):\n"
+        "        new = [x for x, t in zip(items, mask) if t]\n"
+        "        old = [x for x, t in zip(items, mask) if not t]\n"
+        "        if rule == 'RD002':\n"
+        "            return new\n"
+        "        return old\n"
+        "    return items\n"
+    )
+    assert "RD002" not in _rules(tmp_path, code)
+
+
+def test_drift_across_functions_of_one_file_is_still_found(tmp_path):
+    code = (
+        "def portal(o):\n"
+        "    return o.ready and not o.hold and o.label\n"
+        "def api(o):\n"
+        "    return o.ready and not o.hold and o.label\n"
+        "def batch(o):\n"
+        "    return o.ready and not o.hold\n"
+    )
+    assert "RD002" in _rules(tmp_path, code)

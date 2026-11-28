@@ -510,6 +510,7 @@ def detect(
         {previous[m.fragment] for m in c.members if m.fragment in previous} for c in classes
     ] if previous else []
     decisions = [{m.fragment.decision for m in c.members} for c in classes]
+    homes = [{(m.fragment.loc.file, m.fragment.symbol) for m in c.members} for c in classes]
     uf = _UnionFind(len(classes))
     edge_diffs: dict[tuple[int, int], tuple[str, str | tuple, str | None]] = {}
     edge_pairs: dict[tuple[int, int], tuple[tuple, tuple, dict[str, str], dict[int, str]]] = {}
@@ -519,6 +520,10 @@ def detect(
                 continue
             left, right = classes[i], classes[j]
             shared_history = bool(prior_groups and prior_groups[i] & prior_groups[j])
+            # Different branches of one function are not copies of one rule: they share the
+            # enclosing if, and the author sees them side by side.
+            if not shared_history and len(homes[i] | homes[j]) == 1 and next(iter(homes[i]))[1]:
+                continue
             # Distinct observed actions alone give no evidence of a shared operation.
             drift = _pair_drift(left, right)
             if drift and not shared_history and decisions[i].isdisjoint(decisions[j]) and all(
