@@ -185,6 +185,24 @@ A snippet for `AGENTS.md` and a pre-commit hook: [docs/agent-integration.md](doc
 | `examples/patch_b`, `examples/patch_b_js` | ✗ BLOCKED, RD001: the rule is copied 3 times |
 | `examples/drift`, `examples/drift_js` | ✗ BLOCKED, RD002: `label` reached two copies of three |
 | `examples/registration` | ✗ BLOCKED, RD001: one registration check for web and mobile |
+| `examples/guard_copies` | ✗ BLOCKED, RD001: guard clauses, a raise guard and a boolean return are one rule |
+| `examples/de_morgan` | ✗ BLOCKED, RD001: the same rule in De Morgan form, reordered, renamed |
+| `examples/boundary_drift`, `examples/boundary_drift_js` | ✗ BLOCKED, RD002: one copy has `> 18` instead of `>= 18` |
+| `examples/guard_drift_js` | ✗ BLOCKED, RD002: JavaScript guards and a throw guard; one copy misses `inStock` |
+| `examples/comprehension_copies` | ✗ BLOCKED, RD001: a filter repeated in list, generator and set comprehensions |
+| `examples/action_branches` | ✗ BLOCKED, RD002: the same branch before one action; one copy misses `cancelled` |
+| `examples/dict_fields` | ✗ BLOCKED, RD001: a rule repeated in returned permission dictionaries |
+| `examples/ternary_copies` | ✗ BLOCKED, RD001: a rule repeated in conditional expressions |
+| `examples/null_checks` | ✗ BLOCKED, RD001: `is not None` in one copy, a guard in the other |
+| `examples/class_methods` | ✗ BLOCKED, RD001: two classes keep their own copy as a method |
+| `examples/multi_file_drift` | ✗ BLOCKED, RD002: three files, `kyc_verified` never reached the batch |
+| `examples/mixed_languages` | ✗ BLOCKED, RD001: Python copies are found; the JavaScript copy is not compared with them |
+| `examples/switch_copies_js` | known miss: a guard inside a `switch` case is not matched with a flat copy |
+| `examples/clean/*` | ✓ PASSED: correct code that looks like a copy (shared helpers, branches of one function, distinct actions, disjoint string cases, short or generic checks, excluded tests, an ignored finding) |
+
+`examples/clean/numeric_ranges`, `numeric_ranges_js` and `complementary_rules` are known false positives:
+conditions that can never hold at the same time (`age < 12` / `age >= 65`, `status == "paid"` / `!= "paid"`)
+are reported as RD002. `tests/test_examples.py` keeps them, and the switch miss, as strict `xfail` cases.
 
 ## Check everything at once
 
@@ -194,7 +212,8 @@ uv run python tools/smoke.py
 
 Runs every example and odd inputs — empty folder, syntax error, a file not in UTF-8, an unreadable
 file, a bad config, git with `--base` — and compares exit codes and output with the expected ones.
-The odd inputs are created in a temporary folder. Exit 0 means all 26 cases behave as expected.
+The odd inputs are created in a temporary folder. Exit 0 means all 58 cases behave as expected,
+apart from the known issues listed in `KNOWN_ISSUES`, which are shown with `~` and do not fail the run.
 
 ## How it works
 
