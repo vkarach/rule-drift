@@ -11,6 +11,7 @@ from .source import project_dir
 
 
 def main(argv: list[str] | None = None) -> int:
+    _write_utf8(sys.stdout, sys.stderr)
     parser = argparse.ArgumentParser(prog="ruledrift")
     sub = parser.add_subparsers(dest="command", required=True)
     check = sub.add_parser("check", help="check a project or a file")
@@ -42,6 +43,12 @@ def main(argv: list[str] | None = None) -> int:
     except Exception as exc:  # exit code 2 = tool error
         print(f"ruledrift: error: {exc}", file=sys.stderr)
         return 2
+
+
+def _write_utf8(*streams) -> None:
+    for stream in streams:
+        if hasattr(stream, "reconfigure"):  # replaced streams may be plain text buffers
+            stream.reconfigure(encoding="utf-8", errors="backslashreplace")
 
 
 def _cannot_read(path: str, exc: OSError) -> None:
