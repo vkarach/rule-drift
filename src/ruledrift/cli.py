@@ -5,6 +5,7 @@ from pathlib import Path
 from . import config as config_mod
 from . import pipeline, repro, risk
 from .cache import Cache
+from .report.compare_report import names_for, to_compare, to_compare_json
 from .report.json_report import to_json
 from .report.text_report import not_checked, to_text, use_color
 from .source import project_dir
@@ -21,9 +22,16 @@ def main(argv: list[str] | None = None) -> int:
     check.add_argument("--base", metavar="REV", help="judge only findings touched since this git revision")
     check.add_argument("--no-cache", action="store_true", help="parse every file again")
     check.add_argument("--verify-repro", action="store_true", help="run twice without the cache and compare report.json")
+    compare = sub.add_parser("compare", help="compare two projects or files side by side")
+    compare.add_argument("path_a", type=Path)
+    compare.add_argument("path_b", type=Path)
+    compare.add_argument("--out", type=Path, default=Path("ruledrift-out"))
+    compare.add_argument("--verify-repro", action="store_true", help="rerun each side and compare report.json")
     args = parser.parse_args(argv)
 
     try:
+        if args.command == "compare":
+            return _compare(args)
         if not args.path.exists():
             raise FileNotFoundError(f"path does not exist: {args.path}")
         cfg = config_mod.load(args.path, args.config)
@@ -43,6 +51,27 @@ def main(argv: list[str] | None = None) -> int:
     except Exception as exc:  # exit code 2 = tool error
         sys.stderr.write(not_checked(str(exc), use_color(sys.stderr)))
         return 2
+
+
+def _compare(args: argparse.Namespace) -> int:
+    reports, fail_on = [], []
+    for path in (args.path_a, args.path_b):
+        if not path.exists():
+            raise FileNotFoundError(f"path does not exist: {path}")
+        cfg = config_mod.load(path)
+        reports.append(pipeline.run(path, cfg, on_unreadable=_cannot_read))
+        fail_on.append(cfg.fail_on)
+    names = names_for(args.path_a, args.path_b)
+    args.out.mkdir(parents=True, exist_ok=True)
+    compare_json = to_compare_json(*reports, names, tuple(fail_on))
+    (args.out / "compare.json").write_text(compare_json, encoding="utf-8", newline="\n")
+    text = to_compare(*reports, names, tuple(fail_on), use_color())
+    if args.verify_repro:  # each side must give the same report.json as a fresh `check`
+        for name, path, report in zip(names, (args.path_a, args.path_b), reports):
+            digest = repro.verify(to_json(report).encode("utf-8"), [str(path), "--no-cache"])
+            text += f"reproducible: {name} report.json sha256 {digest}\n"
+    sys.stdout.write(text)
+    return 2 if any(r.unreadable for r in reports) else 0
 
 
 def _write_utf8(*streams) -> None:

@@ -48,20 +48,35 @@ def _problem(n: int, finding: Finding) -> list[str]:
     return lines
 
 
-def to_text(report: Report, fail_on: str = "MEDIUM", color: bool = False) -> str:
+def split(report: Report) -> tuple[list[Finding], list[Finding]]:
+    """Findings that decide the verdict, and older or ignored ones listed apart."""
     older = [f for f in report.findings if f.ignored or (report.base and not f.introduced_by_patch)]
-    judged = [f for f in report.findings if f not in older]
-    if count := len(report.unreadable):  # an incomplete check is never a pass
-        paths = "path" if count == 1 else "paths"
-        verdict = _paint("INCOMPLETE CHECK", "yellow", color) + f", not a pass: {count} {paths} could not be read"
-    elif RISK_ORDER[report.risk] >= RISK_ORDER[fail_on]:
-        verdict = _paint("✗ BLOCKED", "red", color) + f" — {_plural(len(judged), 'problem')}, merge not allowed"
-    elif judged:
-        verdict = _paint("✓ PASSED", "green", color) + f" — {_plural(len(judged), 'problem')} below the {fail_on} limit"
-    else:
-        verdict = _paint("✓ PASSED", "green", color) + " — no problems found"
+    return [f for f in report.findings if f not in older], older
 
-    lines = [verdict]
+
+def verdict(report: Report, fail_on: str) -> tuple[str, str]:
+    """(state, detail): state is BLOCKED, PASSED or INCOMPLETE CHECK."""
+    judged, _ = split(report)
+    if count := len(report.unreadable):  # an incomplete check is never a pass
+        return "INCOMPLETE CHECK", f"not a pass: {_plural(count, 'path')} could not be read"
+    if RISK_ORDER[report.risk] >= RISK_ORDER[fail_on]:
+        return "BLOCKED", f"{_plural(len(judged), 'problem')}, merge not allowed"
+    if judged:
+        return "PASSED", f"{_plural(len(judged), 'problem')} below the {fail_on} limit"
+    return "PASSED", "no problems found"
+
+
+_LOOK = {"BLOCKED": ("✗ BLOCKED", "red", " — "), "PASSED": ("✓ PASSED", "green", " — "),
+         "INCOMPLETE CHECK": ("INCOMPLETE CHECK", "yellow", ", ")}
+
+
+def to_text(report: Report, fail_on: str = "MEDIUM", color: bool = False) -> str:
+    judged, older = split(report)
+    state, detail = verdict(report, fail_on)
+    label, style, sep = _LOOK[state]
+    verdict_line = _paint(label, style, color) + sep + detail
+
+    lines = [verdict_line]
     for n, finding in enumerate(judged, 1):
         lines += [""] + _problem(n, finding)
     if older:
