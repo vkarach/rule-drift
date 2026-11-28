@@ -62,12 +62,12 @@ input -> cache -> parse -> adapters -> normalize -> detect -> impact -> risk -> 
 
 ```
 src/ruledrift/
-  cli.py  config.py  model.py  source.py  cache.py  parsing.py
+  cli.py  config.py  model.py  rules.py  pipeline.py  source.py  cache.py  parsing.py
   adapters/    python.py  javascript.py
   normalize.py  detect.py  risk.py  hints.py
-  report/      json, html, sarif, compare, agent
+  report/      json_report.py  text_report.py, later html, sarif, compare, agent
   experiment/
-tests/
+tests/         smoke tests, fixtures/ with sample fragments and a sample report.json
 examples/      demo projects for the acceptance cases
 ```
 
@@ -81,8 +81,8 @@ JSON-serializable.
 | Field | Meaning |
 |---|---|
 | `language` | `python`, `javascript`, `typescript` |
-| `file` | path relative to the project, forward slashes |
-| `start_line`, `end_line` | source location |
+| `loc` | `Location`: `file` (relative to the project, forward slashes), `start_line`, `end_line` |
+| `text` | source text of the condition, shown in reports |
 | `span` | source range of the condition used for patching, the last one for merged guards |
 | `form` | `accept` or `reject` |
 | `symbol` | enclosing function or key, may be empty |
@@ -94,7 +94,7 @@ JSON-serializable.
 | Field | Meaning |
 |---|---|
 | `id` | stable hash of the sorted set of normalized forms in the group |
-| `type` | `duplicate` or `drift` |
+| `rule` | id from `rules.py`: `RD001` duplicate, `RD002` drift, `RD003` patch adds a copy |
 | `risk` | `LOW`, `MEDIUM`, `HIGH` |
 | `locations` | fragments in the group |
 | `difference` | terms or comparisons that differ between copies |
@@ -104,7 +104,7 @@ JSON-serializable.
 | `introduced_by_patch` | set only with `--base` |
 
 **Report** (`report.json`, source for HTML, SARIF and agent output): tool version,
-config hash, input revisions, overall risk, findings, files skipped or partially parsed,
+config hash, input hash, overall risk, findings, files skipped or partially parsed,
 experiment result (target, added attribute, edits required, both unified diffs,
 results per path and of the existing tests).
 
@@ -190,7 +190,7 @@ agent writes code -> ruledrift check . --base HEAD --format agent
 |---|---|---|
 | A | `model.py`, `normalize.py`, `detect.py`, `hints.py` | Oleksii Pometun ([GrammyModer-sk](https://github.com/GrammyModer-sk)) |
 | B | `parsing.py`, adapters, demo projects for the experiment | [CkorTTuk](https://github.com/CkorTTuk) |
-| C | `cli.py`, `config.py`, `source.py`, `cache.py`, `risk.py`, Docker | [vkarach](https://github.com/vkarach) |
+| C | `cli.py`, `config.py`, `rules.py`, `pipeline.py`, `source.py`, `cache.py`, `risk.py`, Docker | [vkarach](https://github.com/vkarach) |
 | D | reports, compare view, agent output, `examples/`, README, slides | [vsevolod-kutinov](https://github.com/vsevolod-kutinov) |
 
 Each owner writes tests for their modules.
