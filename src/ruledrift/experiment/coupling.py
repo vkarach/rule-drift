@@ -27,7 +27,7 @@ from pathlib import Path
 
 from ..model import Fragment
 from ..parsing import LANGUAGES, parse
-from .patcher import PatchError
+from .patcher import PatchError, check_span
 
 _PYTEST_RESULT_RE = re.compile(r"^(.+?::\S+)\s+(PASSED|FAILED|ERROR)\b")
 
@@ -64,9 +64,7 @@ def _apply_canary_mutation(root: Path, fragment: Fragment) -> str:
         raise PatchError(f"Target file not found in temp copy: {fragment.loc.file}")
 
     raw_bytes = target_path.read_bytes()
-    start, end = fragment.span
-    if start < 0 or end > len(raw_bytes) or start >= end:
-        raise PatchError(f"Invalid byte span {fragment.span} in {fragment.loc.file}")
+    start, end = check_span(fragment.span, len(raw_bytes), fragment.loc.file)
 
     orig_text = raw_bytes.decode("utf-8")
     orig_cond = raw_bytes[start:end].decode("utf-8")
