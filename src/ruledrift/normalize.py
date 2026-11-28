@@ -170,13 +170,19 @@ def _canonicalize_raw(node: Any) -> tuple:
     if tag in ("var", "id") and len(node) == 2:
         return ("var", str(node[1]))
 
-    # Dev B convention: ("name", "$0") is a local placeholder; ("name", "can_dispatch") is a global symbol!
-    if tag == "name" and len(node) == 2:
+    # Dev B convention: ("name", "$0") is a local placeholder; ("name", "can_dispatch") or
+    # ("global", "MIN_AGE") is a global symbol! JS `undefined` maps to null for existence checks.
+    if tag in ("name", "global") and len(node) == 2:
         s = str(node[1])
+        if tag == "global" and s == "undefined":
+            return ("lit", "null", None)
         return ("var", s) if s.startswith("$") else ("sym", s)
 
     if tag == "sym" and len(node) == 2:
         return ("sym", str(node[1]))
+
+    if tag == "group" and len(node) == 2:
+        return _canonicalize_raw(node[1])
 
     if tag == "expr" and len(node) == 2:
         return ("opaque", str(node[1]))
@@ -184,8 +190,18 @@ def _canonicalize_raw(node: Any) -> tuple:
     if tag == "keyword" and len(node) == 3:
         return ("keyword", str(node[1]), _canonicalize_raw(node[2]))
 
-    if tag == "attr" and len(node) == 3:
+    if tag in ("attr", "optional_attr") and len(node) == 3:
         return ("attr", _canonicalize_raw(node[1]), str(node[2]))
+
+    if tag == "predicate" and len(node) == 4:
+        raw_pred_op = str(node[1])
+        if raw_pred_op in ("in", "not in"):
+            mem_tag = "in" if raw_pred_op == "in" else "not_in"
+            return _canonicalize_raw((mem_tag, node[2], node[3]))
+        pred_op = _OP_ALIASES.get(raw_pred_op, raw_pred_op)
+        if pred_op in COMPARE_OPS:
+            return ("cmp", pred_op, _canonicalize_raw(node[2]), _canonicalize_raw(node[3]))
+        return ("predicate", pred_op, _canonicalize_raw(node[2]), _canonicalize_raw(node[3]))
 
     if tag == "literal" and len(node) == 3:
         return _parse_dev_b_literal(node[1], node[2])

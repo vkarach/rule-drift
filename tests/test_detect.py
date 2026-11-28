@@ -91,7 +91,11 @@ def test_case3_label_added_to_two_of_three_copies_high_rd002():
     assert f.rule == "RD002"
     assert f.risk == "HIGH"
     assert f.edits_required == 3
-    assert any("label" in d and "2 of 3" in d for d in f.difference), f.difference
+    assert f.difference[0] == "missing term: label (absent in batch.js:4; present in 2 of 3 copies)"
+    assert f.difference[1].startswith("witness: ")
+    assert "witness" not in f.hint
+    assert len(f.hint) < 90
+    assert "batch.js:4" in f.hint
     assert risk.overall(findings) == "HIGH"
 
 
@@ -135,11 +139,11 @@ def test_case11_comparison_drift_with_directional_counterexample():
     f = findings[0]
     assert f.rule == "RD002"
     assert f.risk == "HIGH"
-    assert len(f.difference) == 1
-    assert "amount > 0" in f.difference[0]
-    assert "amount >= 1" in f.difference[0]
-    assert "amount = 0.5" in f.difference[0]
-    assert "satisfies 'amount > 0', fails 'amount >= 1'" in f.difference[0]
+    assert f.difference[0] == "comparison differs: amount > 0 vs amount >= 1"
+    assert "amount = 0.5" in f.difference[1]
+    assert "satisfies 'amount > 0', fails 'amount >= 1'" in f.difference[1]
+    assert "witness" not in f.hint
+    assert len(f.hint) < 100
 
 
 def test_case11_boundary_gte_vs_gt_exact_integer_witness():
@@ -150,7 +154,7 @@ def test_case11_boundary_gte_vs_gt_exact_integer_witness():
         _frag("api.py", 1, "api", c2),
     ])
     assert len(findings) == 1
-    assert "tenure = 30" in findings[0].difference[0]
+    assert any("tenure = 30" in d for d in findings[0].difference)
 
 
 def test_case13_repeated_existence_check_not_reported():

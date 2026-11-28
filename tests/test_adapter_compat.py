@@ -56,9 +56,8 @@ def test_dev_b_exact_registration_tuples_case6_duplicate_and_drift():
     assert len(drift) == 1
     assert drift[0].rule == "RD002"
     assert drift[0].risk == "HIGH"
-    assert "age >= 18" in drift[0].difference[0]
-    assert "age >= 21" in drift[0].difference[0]
-    assert "age = 18" in drift[0].difference[0]
+    assert drift[0].difference[0] == "comparison differs: age >= 18 vs age >= 21"
+    assert "age = 18" in drift[0].difference[1]
 
 
 def test_dev_b_chained_comparison_and_global_call_names_preserved():
@@ -114,7 +113,8 @@ def test_quine_mccluskey_exact_differential_formula_on_vip_and_boundary_bugs():
     assert sem.diff_formula == "hold && ready && vip"
 
     findings = detect([_frag("p.js", 1, "p", portal), _frag("a.js", 1, "a", api_buggy)])
-    assert "diverges when (hold && ready && vip)" in findings[0].difference[0]
+    assert findings[0].difference[0] == "diverges when: hold && ready && vip"
+    assert findings[0].difference[1].startswith("witness: ")
 
     # 2. Boundary drift `paid && amount > 0` vs `paid && amount >= 1` -> exact interval `paid && 0 < amount < 1`!
     c1 = ("and", ("attr", "$0", "paid"), ("compare", ("attr", "$0", "amount"), ">", ("literal", "integer", "0")))
@@ -162,4 +162,34 @@ def test_dev_b_expr_container_in_membership_dogfood_regression():
     drift = detect([_frag("web.py", 1, "web", roam_full), _frag("batch.py", 1, "batch", roam_miss)])
     assert len(drift) == 1
     assert drift[0].rule == "RD002"
-    assert "diverges when (active && region == 'DE')" in drift[0].difference[0]
+    assert drift[0].difference[0] == "diverges when: active && region == 'DE'"
+    assert drift[0].difference[1].startswith("witness: ")
+
+
+def test_dev_b_predicate_in_and_not_in_lowering():
+    # Exact tuple shape emitted by PR #13 `adapters/python.py` for `in` and `not in`!
+    accept_in = (
+        "and",
+        ("attr", "$0", "active"),
+        ("predicate", "in", ("attr", "$0", "region"), ("expr", '("SK", "CZ", "DE")')),
+    )
+    reject_not_in = (
+        "or",
+        ("not", ("attr", "$0", "active")),
+        ("predicate", "not in", ("attr", "$0", "region"), ("expr", '("SK", "CZ", "DE")')),
+    )
+    f_accept = _frag("portal.py", 1, "portal", accept_in)
+    f_reject = Fragment(
+        language="python",
+        loc=Location("api.py", 1, 4),
+        span=(10, 40),
+        symbol="api",
+        form="reject",
+        tree=reject_not_in,
+        bindings=(("$0", "req"),),
+        text="",
+    )
+    assert normalize(f_accept) == normalize(f_reject)
+    findings = detect([f_accept, f_reject])
+    assert len(findings) == 1
+    assert findings[0].rule == "RD001"
