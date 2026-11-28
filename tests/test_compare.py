@@ -42,3 +42,16 @@ def test_equal_sides_say_no_difference(tmp_path, capsys):
 def test_full_paths_only_when_folder_names_clash():
     assert names_for(Path("old/patch"), Path("new/patch")) == ("old/patch", "new/patch")
     assert names_for(Path("x/patch_a"), Path("y/patch_b")) == ("patch_a", "patch_b")
+
+
+def test_case_12_in_javascript_from_the_slides(tmp_path, capsys):
+    code, out, data = _compare(tmp_path, EXAMPLES / "patch_a_js", EXAMPLES / "patch_b_js", capsys)
+
+    assert code == 0
+    assert out.out.splitlines()[0] == "patch_a_js is easier to change: LOW vs MEDIUM"
+    assert data["b"]["summary"]["copies"] == 3
+
+
+def test_javascript_drift_example_is_high(tmp_path, capsys):
+    assert main(["check", str(EXAMPLES / "drift_js"), "--no-cache", "--out", str(tmp_path)]) == 1
+    assert "[RD002 · HIGH]" in capsys.readouterr().out
