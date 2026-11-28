@@ -307,11 +307,10 @@ def _check_aligned_pair_drift(
         e1 = next(iter(only1))
         e2 = next(iter(only2))
         if e1[0] == "cmp" and e2[0] == "cmp" and e1[2] == e2[2]:
-            # Mutually exclusive string-equality cases (`type == "git"` vs `type == "tag"`)
-            # and disjoint non-adjacent numeric equality cases (`ch != 0x3a` vs `ch != 0x22`)
-            # are separate dispatch/parser cases, not one rule that drifted.
+            # Disjoint values mean separate dispatch cases, unless enough shared terms prove a copy
             disjoint_str_eq = (
-                e1[1] == "=="
+                len(shared) < min_shared_terms
+                and e1[1] == "=="
                 and e2[1] == "=="
                 and e1[3][0:2] == ("lit", "str")
                 and e2[3][0:2] == ("lit", "str")
