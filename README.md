@@ -136,7 +136,8 @@ docker build -t ruledrift .
 docker run --rm -v "$PWD/examples/patch_b:/project:ro" ruledrift
 ```
 
-The default container command is `check /project --verify-repro --out /out`.
+The default container command is `check /project --verify-repro --no-cache --out /out`. The image
+includes pytest for `--experiment` with Python test commands; it has no Node.js.
 
 ## Config
 
@@ -196,6 +197,8 @@ The odd inputs are created in a temporary folder. Exit 0 means all 26 cases beha
 - A condition inside a plain `if` that does work (`if order.ready and not order.hold: send(order)`)
   and comprehension filters are not extracted yet.
 - Copies are compared within one language.
+- In JavaScript, a copy that destructures its fields (`({ paid }) => ...`) is not matched with a copy
+  that reads them as `order.paid`.
 
 ## Team
 

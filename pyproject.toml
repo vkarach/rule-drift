@@ -15,7 +15,8 @@ dependencies = [
 ruledrift = "ruledrift.cli:main"
 
 [dependency-groups]
-dev = ["pytest>=8"]
+dev = [{ include-group = "experiment" }]
+experiment = ["pytest>=8"]
 metrics = ["coverage>=7.10", "crapper"]
 
 [tool.uv.sources]
