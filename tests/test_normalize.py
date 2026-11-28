@@ -1,0 +1,123 @@
+"""Unit & acceptance tests for ruledrift.normalize (Cases 4, 5, 10, 13 + algebraic laws)."""
+
+from ruledrift.model import Fragment, Location
+from ruledrift.normalize import count_terms, normalize
+
+
+def _frag(tree: tuple, *, form: str = "accept", bindings: tuple = (("$0", "o"),)) -> Fragment:
+    return Fragment(
+        language="python",
+        loc=Location("dispatch.py", 1, 1),
+        span=(0, 20),
+        symbol="check",
+        form=form,  # type: ignore[arg-type]
+        tree=tree,
+        bindings=bindings,
+        text="",
+    )
+
+
+def test_case4_renamed_vars_reordered_operands_and_demorgan():
+    t1 = ("and", ("attr", "$0", "ready"), ("not", ("attr", "$0", "hold")))
+    t2 = ("and", ("not", ("attr", "req", "hold")), ("attr", "req", "ready"))
+    t3 = ("not", ("or", ("attr", "job", "hold"), ("not", ("attr", "job", "ready"))))
+
+    n1 = normalize(_frag(t1))
+    n2 = normalize(_frag(t2))
+    n3 = normalize(_frag(t3))
+
+    assert n1 == n2 == n3
+    assert count_terms(n1) == 2
+
+
+def test_case4_two_distinct_vars_order_independent():
+    t1 = ("and", ("attr", "a", "ready"), ("not", ("attr", "b", "hold")))
+    t2 = ("and", ("not", ("attr", "y", "hold")), ("attr", "x", "ready"))
+    assert normalize(_frag(t1)) == normalize(_frag(t2))
+
+
+def test_case5_opposite_polarity_stays_distinct():
+    t1 = ("and", ("attr", "$0", "ready"), ("not", ("attr", "$0", "hold")))
+    t2 = ("and", ("attr", "$0", "ready"), ("attr", "$0", "hold"))
+    assert normalize(_frag(t1)) != normalize(_frag(t2))
+
+
+def test_case10_merged_reject_guards_equal_accept_condition():
+    reject_tree = ("or", ("not", ("attr", "$0", "ready")), ("attr", "$0", "hold"))
+    accept_tree = ("and", ("attr", "$0", "ready"), ("not", ("attr", "$0", "hold")))
+    assert normalize(_frag(reject_tree, form="reject")) == normalize(_frag(accept_tree, form="accept"))
+
+
+def test_case13_existence_checks_dropped_before_counting():
+    t1 = ("and", "$0", ("attr", "$0", "active"))
+    assert count_terms(normalize(_frag(t1))) == 1
+
+    t2 = ("and", ("cmp", "!=", "data", None), ("attr", "data", "active"))
+    assert count_terms(normalize(_frag(t2))) == 1
+
+    t_guarded = ("and", ("!=", "order", None), ("attr", "order", "ready"), ("not", ("attr", "order", "hold")))
+    t_plain = ("and", ("attr", "$0", "ready"), ("not", ("attr", "$0", "hold")))
+    assert normalize(_frag(t_guarded)) == normalize(_frag(t_plain))
+
+
+def test_algebraic_comparison_and_bool_literal_equivalence():
+    t1 = (
+        "and",
+        ("not", ("cmp", "<=", ("attr", "o", "amount"), 0)),
+        ("cmp", "==", ("attr", "o", "ready"), True),
+    )
+    t2 = (
+        "and",
+        ("<", 0, ("attr", "req", "amount")),
+        ("attr", "req", "ready"),
+    )
+    assert normalize(_frag(t1)) == normalize(_frag(t2))
+    assert count_terms(normalize(_frag(t1))) == 2
+
+
+def test_distributive_factoring_and_absorption_laws():
+    # portal: o.ready && (o.vip || o.paid)
+    factored = (
+        "and",
+        ("attr", "o", "ready"),
+        ("or", ("attr", "o", "vip"), ("attr", "o", "paid")),
+    )
+    # api: (req.ready && req.vip) || (req.ready && req.paid)
+    expanded = (
+        "or",
+        ("and", ("attr", "req", "ready"), ("attr", "req", "vip")),
+        ("and", ("attr", "req", "ready"), ("attr", "req", "paid")),
+    )
+    assert normalize(_frag(factored)) == normalize(_frag(expanded))
+
+    # Absorption: o.ready && (o.ready || o.vip) && !o.hold  ===  o.ready && !o.hold
+    redundant = (
+        "and",
+        ("attr", "o", "ready"),
+        ("or", ("attr", "o", "ready"), ("attr", "o", "vip")),
+        ("not", ("attr", "o", "hold")),
+    )
+    clean = ("and", ("attr", "$0", "ready"), ("not", ("attr", "$0", "hold")))
+    assert normalize(_frag(redundant)) == normalize(_frag(clean))
+
+
+def test_numeric_bound_subsumption():
+    # amount > 0 && amount >= 10 && paid  ===  amount >= 10 && paid
+    redundant = (
+        "and",
+        ("cmp", ">", ("attr", "o", "amount"), 0),
+        ("cmp", ">=", ("attr", "o", "amount"), 10),
+        ("attr", "o", "paid"),
+    )
+    tight = (
+        "and",
+        ("cmp", ">=", ("attr", "req", "amount"), 10),
+        ("attr", "req", "paid"),
+    )
+    assert normalize(_frag(redundant)) == normalize(_frag(tight))
+
+
+def test_bool_and_int_literals_do_not_collide():
+    t_bool = ("and", ("attr", "$0", "ready"), ("cmp", "==", ("attr", "$0", "flag"), True))
+    t_int = ("and", ("attr", "$0", "ready"), ("cmp", "==", ("attr", "$0", "flag"), 1))
+    assert normalize(_frag(t_bool)) != normalize(_frag(t_int))
