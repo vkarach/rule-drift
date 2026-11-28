@@ -236,3 +236,48 @@ def test_rd002_extra_term_on_second_object_aligns_variables():
     assert f.difference[1].startswith("witness: ")
     assert "consent=false" in f.difference[1]
     assert "batch.py:9" in f.hint
+
+
+def test_disjoint_string_equality_cases_are_not_rd002_drift():
+    # Separate dispatch cases (`type == "git"` vs `type == "tag"`) must not trigger RD002 HIGH.
+    git_case = ("and", ("attr", "$0", "valid"), ("cmp", "==", ("attr", "$0", "type"), ("lit", "str", "git")))
+    tag_case = ("and", ("attr", "$0", "valid"), ("cmp", "==", ("attr", "$0", "type"), ("lit", "str", "tag")))
+    assert detect([_frag("git.js", 4, "isGit", git_case, lang="javascript"), _frag("tag.js", 4, "isTag", tag_case, lang="javascript")]) == []
+
+
+def test_hints_disambiguate_identical_symbol_names_and_complex_missing_terms():
+    f1 = _frag("adapters/javascript.py", 102, "_guard", READY_NOT_HOLD)
+    f2 = _frag("adapters/python.py", 105, "_guard", READY_NOT_HOLD)
+    h_dup = build_hint("RD001", [f1, f2], ())
+    assert "_guard and _guard" not in h_dup
+    assert "adapters/javascript.py:102 (_guard)" in h_dup
+    assert "adapters/python.py:105 (_guard)" in h_dup
+
+    complex_diff = (
+        "missing term: parent.type == 'statement_block' || parent.type == 'switch_case' "
+        "(absent in adapters/python.py:105; present in 1 of 2 copies)",
+    )
+    h_drift = build_hint("RD002", [f1, f2], complex_diff)
+    assert "adapters/python.py:105" in h_drift
+    assert "_guard and _guard" not in h_drift
+
+
+def test_js_null_and_undefined_equivalence_via_prover():
+    # `o.value !== null && o.value !== undefined && o.ready` === `o.value != null && o.ready`
+    explicit = (
+        "and",
+        ("not", ("null_test", "strict", ("attr", "$0", "value"))),
+        ("cmp", "!=", ("attr", "$0", "value"), ("expr", "undefined")),
+        ("attr", "$0", "ready"),
+    )
+    nullish = (
+        "and",
+        ("not", ("null_test", "nullish", ("attr", "$0", "value"))),
+        ("attr", "$0", "ready"),
+    )
+    findings = detect([
+        _frag("a.js", 1, "checkA", explicit, lang="javascript"),
+        _frag("b.js", 1, "checkB", nullish, lang="javascript"),
+    ])
+    assert len(findings) == 1
+    assert findings[0].rule == "RD001"

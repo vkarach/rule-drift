@@ -121,3 +121,24 @@ def test_bool_and_int_literals_do_not_collide():
     t_bool = ("and", ("attr", "$0", "ready"), ("cmp", "==", ("attr", "$0", "flag"), True))
     t_int = ("and", ("attr", "$0", "ready"), ("cmp", "==", ("attr", "$0", "flag"), 1))
     assert normalize(_frag(t_bool)) != normalize(_frag(t_int))
+
+
+def test_js_undefined_existence_check_and_human_render_without_internal_tags():
+    from ruledrift.normalize import render_tree
+
+    js_guarded = (
+        "and",
+        ("not", ("null_test", "nullish", "$0")),
+        ("cmp", "!=", "$0", ("expr", "undefined")),
+        ("attr", "$0", "active"),
+        ("attr", "$0", "verified"),
+    )
+    js_plain = ("and", ("attr", "$0", "active"), ("attr", "$0", "verified"))
+    assert normalize(_frag(js_guarded)) == normalize(_frag(js_plain))
+
+    # Human rendering must never leak internal wrapper tags like opaque(...) or destructured(...)
+    assert render_tree(("opaque", "typeof x"), human=True) == "typeof x"
+    assert render_tree(("opaque", "typeof x"), human=False) == "opaque(typeof x)"
+    assert render_tree(("destructured", "parameter[0].ready", ("var", "$0")), human=True) == "ready"
+    assert render_tree(("predicate", "instanceof", ("var", "$0"), ("sym", "Error")), human=True) == "$0 instanceof Error"
+    assert render_tree(("subscript", ("var", "$0"), ("lit", "str", "key")), human=True) == "$0['key']"

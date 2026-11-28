@@ -171,11 +171,11 @@ def _canonicalize_raw(node: Any) -> tuple:
         return ("var", str(node[1]))
 
     # Dev B convention: ("name", "$0") is a local placeholder; ("name", "can_dispatch") or
-    # ("global", "MIN_AGE") is a global symbol! JS `undefined` maps to null for existence checks.
+    # ("global", "MIN_AGE") is a global symbol! JS `undefined` maps to a dedicated undefined literal.
     if tag in ("name", "global") and len(node) == 2:
         s = str(node[1])
         if tag == "global" and s == "undefined":
-            return ("lit", "null", None)
+            return ("lit", "undefined", None)
         return ("var", s) if s.startswith("$") else ("sym", s)
 
     if tag == "sym" and len(node) == 2:
@@ -185,7 +185,10 @@ def _canonicalize_raw(node: Any) -> tuple:
         return _canonicalize_raw(node[1])
 
     if tag == "expr" and len(node) == 2:
-        return ("opaque", str(node[1]))
+        raw = str(node[1])
+        if raw == "undefined":
+            return ("lit", "undefined", None)
+        return ("opaque", raw)
 
     if tag == "keyword" and len(node) == 3:
         return ("keyword", str(node[1]), _canonicalize_raw(node[2]))
@@ -210,7 +213,7 @@ def _canonicalize_raw(node: Any) -> tuple:
         return _parse_dev_b_literal(node[1], node[2])
 
     if tag in ("lit", "const", "num", "str", "bool"):
-        if len(node) == 3 and tag == "lit" and node[1] in ("null", "bool", "int", "float", "str"):
+        if len(node) == 3 and tag == "lit" and node[1] in ("null", "undefined", "bool", "int", "float", "str"):
             return node
         if len(node) == 2:
             return _make_lit(node[1])
@@ -681,7 +684,7 @@ def _existence_target(term: tuple) -> tuple | None:
         if negated[0] == "null_test" and negated[1] in ("identity", "nullish"):
             return negated[2] if negated[2][0] in ("var", "attr") else None
     if term[0] == "cmp" and term[1] == "!=":
-        if _is_lit(term[3]) and term[3][1] == "null" and term[2][0] in ("var", "attr"):
+        if _is_lit(term[3]) and term[3][1] in ("null", "undefined") and term[2][0] in ("var", "attr"):
             return term[2]
     return None
 
@@ -779,8 +782,17 @@ def render_tree(node: tuple, *, human: bool = False) -> str:
         operand = render_tree(node[2], human=human)
         operator = {"identity": "is", "nullish": "==", "strict": "==="}[node[1]]
         return f"({operand} {operator} {'None' if node[1] == 'identity' else 'null'})"
+    if tag == "opaque":
+        return str(node[1]) if human else f"opaque({node[1]})"
     if tag == "destructured":
+        if human:
+            prop = str(node[1]).split("=", 1)[0].rsplit(".", 1)[-1]
+            return prop or render_tree(node[2], human=True)
         return f"destructured({node[1]}, {render_tree(node[2], human=human)})"
+    if tag == "predicate" and len(node) == 4 and human:
+        return f"{render_tree(node[2], human=True)} {node[1]} {render_tree(node[3], human=True)}"
+    if tag in ("subscript", "optional_subscript") and len(node) == 3 and human:
+        return f"{render_tree(node[1], human=True)}[{render_tree(node[2], human=True)}]"
     if tag == "attr":
         base = render_tree(node[1], human=human)
         if human and _is_var(node[1]) and str(node[1][1]).startswith("$"):
@@ -816,10 +828,10 @@ def render_tree(node: tuple, *, human: bool = False) -> str:
     if tag in ("add", "sub"):
         sym = "+" if tag == "add" else "-"
         return f"({render_tree(node[1], human=human)} {sym} {render_tree(node[2], human=human)})"
-    if tag == "call":
+    if tag in ("call", "optional_call"):
         fn = node[1] if isinstance(node[1], str) else render_tree(node[1], human=human)
         args = ", ".join(render_tree(a, human=human) for a in node[2:])
-        return f"{fn}({args})"
+        return f"{fn}({args})" if (human or tag == "call") else f"optional_call({fn}, {args})"
     return f"{tag}({', '.join(str(c) if not isinstance(c, tuple) else render_tree(c, human=human) for c in node[1:])})"
 
 

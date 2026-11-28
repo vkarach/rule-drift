@@ -46,7 +46,7 @@ def _collect_attr_base_placeholders(node: Any, out: set[str]) -> None:
     if not isinstance(node, tuple) or not node:
         return
     tag = node[0]
-    if tag == "attr" and len(node) == 3:
+    if tag in ("attr", "optional_attr") and len(node) == 3:
         obj = node[1]
         if isinstance(obj, str):
             out.add(obj)
