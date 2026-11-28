@@ -30,7 +30,16 @@ from .normalize import (
     normalize,
     render_tree,
 )
-from .prover import SemanticFingerprint, _is_num_lit, semantic_compare, semantic_fingerprint
+from .prover import (
+    SemanticFingerprint,
+    _between,
+    _eval_num_cmp,
+    _fmt_num,
+    _is_num_lit,
+    _shift,
+    semantic_compare,
+    semantic_fingerprint,
+)
 
 
 @dataclass(frozen=True)
@@ -89,49 +98,27 @@ def _conjunctive_terms(tree: tuple) -> frozenset[tuple]:
     return frozenset((tree,))
 
 
-def _eval_cmp(op: str, x: float, rhs: float) -> bool:
-    if op == "==":
-        return x == rhs
-    if op == "!=":
-        return x != rhs
-    if op == "<":
-        return x < rhs
-    if op == "<=":
-        return x <= rhs
-    if op == ">":
-        return x > rhs
-    if op == ">=":
-        return x >= rhs
-    return False
-
-
-def _fmt_num(val: float) -> str:
-    return str(int(val)) if float(val).is_integer() else f"{val:g}"
-
-
 def _numeric_counterexample(c1: tuple, c2: tuple) -> str | None:
     """Deterministically find a clean numeric witness showing exact divergence direction."""
     if not (_is_num_lit(c1[3]) and _is_num_lit(c2[3])):
         return None
-    v1 = float(c1[3][2])
-    v2 = float(c2[3][2])
+    v1 = c1[3][2]
+    v2 = c2[3][2]
     lo, hi = min(v1, v2), max(v1, v2)
 
-    candidates: list[float] = [v1, v2]
+    below, above = _shift(lo, -1), _shift(hi, 1)
+    candidates = [v1, v2]
     if lo != hi:
-        int_mid = int(lo) + 1
-        if lo < int_mid < hi:
-            candidates.append(float(int_mid))
-        candidates.append((lo + hi) / 2.0)
-    candidates.extend([lo - 1.0, hi + 1.0, lo - 0.5, hi + 0.5])
+        candidates.append(_between(lo, hi))
+    candidates.extend([below, above, _between(below, lo), _between(hi, above)])
 
     s1 = render_tree(c1, human=True)
     s2 = render_tree(c2, human=True)
     lhs = render_tree(c1[2], human=True)
 
     for cand in candidates:
-        r1 = _eval_cmp(c1[1], cand, v1)
-        r2 = _eval_cmp(c2[1], cand, v2)
+        r1 = _eval_num_cmp(c1[1], cand, v1)
+        r2 = _eval_num_cmp(c2[1], cand, v2)
         if r1 != r2:
             passes = s1 if r1 else s2
             fails = s2 if r1 else s1

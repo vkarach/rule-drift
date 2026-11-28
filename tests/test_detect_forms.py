@@ -149,12 +149,25 @@ def test_drift_without_a_separating_value_has_no_witness():
     assert len(finding.difference) == 1
 
 
-@pytest.mark.xfail(strict=True, reason="thresholds are compared as floats, so large integers merge")
 @pytest.mark.parametrize("limit", [2**53, 10**20])
 def test_neighbouring_large_integers_are_drift(limit):
     findings = detect([fragment("a.py", READY, cmp("==", limit)), fragment("b.py", READY, cmp("==", limit + 1))])
 
     assert [f.rule for f in findings] == ["RD002"]
+
+
+@pytest.mark.parametrize("op", [">", ">=", "<", "<=", "=="])
+@pytest.mark.parametrize("limit, other", [(2**53, 2**53 + 1), (1000000.5, 1000000.6)])
+def test_close_limits_are_never_merged(op, limit, other):
+    findings = detect([fragment("a.py", READY, cmp(op, limit)), fragment("b.py", READY, cmp(op, other))])
+
+    assert [f.rule for f in findings] == ["RD002"]
+
+
+def test_large_limit_witness_names_the_exact_number():
+    witness = detect_mod._numeric_counterexample(cmp("<", 2**53), cmp("<=", 2**53))
+
+    assert witness.startswith("x = 9007199254740992: satisfies ")
 
 
 @pytest.mark.xfail(strict=True, reason="internal placeholder leaks into the report")

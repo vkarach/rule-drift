@@ -110,6 +110,23 @@ def test_fractional_threshold_is_printed_as_written():
     assert "2.5" in p.semantic_fingerprint(num(">", 2.5)).key()
 
 
+def test_gap_without_a_float_value_has_no_executable_witness():
+    diff = p.semantic_compare(num(">", 2**53), num(">=", 2**53 + 1))
+
+    assert diff.compact_witness == "x=9007199254740992.5"
+    assert diff.diff_formula == "9007199254740992 < x < 9007199254740993"
+    assert diff.witness_values is None
+
+
+@pytest.mark.parametrize("limit", [2**53 + 1, 10**20 + 1, 1e300])
+def test_values_around_a_large_limit_stay_apart(limit):
+    diff = p.semantic_compare(num("<", limit), num("<=", limit))
+    exact = int(limit)
+
+    assert dict(diff.witness_values) == {"x": exact}
+    assert p.semantic_compare(num("<", limit), FALSE).witness_values == (("x", exact - 1),)
+
+
 @pytest.mark.parametrize(
     "tautology",
     [

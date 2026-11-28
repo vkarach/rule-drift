@@ -183,6 +183,25 @@ def test_looser_numeric_bound_is_dropped(terms, kept):
     same(tree, ("cmp", kept[0], X, kept[1]))
 
 
+@pytest.mark.parametrize("op, kept", [(">", 2**53 + 1), (">=", 2**53 + 1), ("<", 2**53), ("<=", 2**53)])
+def test_tighter_of_two_large_bounds_is_kept(op, kept):
+    tree = ("and", ("cmp", op, X, 2**53), ("cmp", op, X, 2**53 + 1))
+
+    same(tree, ("cmp", op, X, kept))
+
+
+@pytest.mark.parametrize(
+    "raw, canonical",
+    [
+        (("cmp", ">=", ("add", X, 1), 2**53 + 2), ("cmp", ">=", X, 2**53 + 1)),
+        (("cmp", "==", ("sub", X, 2**53), 1), ("cmp", "==", X, 2**53 + 1)),
+        (("cmp", ">", ("sub", Y, X), 2**53 + 1), ("cmp", "<", ("sub", X, Y), -(2**53) - 1)),
+    ],
+)
+def test_arithmetic_with_large_integers_stays_exact(raw, canonical):
+    same(raw, canonical)
+
+
 @pytest.mark.parametrize(
     "first, second",
     [((">", 1), ("==", 0)), (("==", 1), ("==", 2)), ((">", 1), ("==", ("lit", "str", "a")))],

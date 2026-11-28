@@ -378,11 +378,11 @@ def _var_blind_key(node: Any) -> str:
     return f"{tag}({','.join(_var_blind_key(c) for c in node[1:])})"
 
 
-def _extract_linear_terms(node: tuple) -> tuple[dict[tuple, int], float] | None:
+def _extract_linear_terms(node: tuple) -> tuple[dict[tuple, int], int | float] | None:
     """Decompose an add/sub expression into ({atom: coeff}, constant) if linear."""
     tag = node[0]
     if _is_numeric_lit(node):
-        return ({}, float(node[2]))
+        return ({}, node[2])
     if tag == "add" and len(node) == 3:
         l_dec = _extract_linear_terms(node[1])
         r_dec = _extract_linear_terms(node[2])
@@ -409,7 +409,7 @@ def _extract_linear_terms(node: tuple) -> tuple[dict[tuple, int], float] | None:
             else:
                 terms[k] = nv
         return (terms, l_dec[1] - r_dec[1])
-    return ({node: 1}, 0.0)
+    return ({node: 1}, 0)
 
 
 def _canonicalize_linear_cmp(op: str, left: tuple, right: tuple) -> tuple | None:
@@ -438,17 +438,17 @@ def _canonicalize_linear_cmp(op: str, left: tuple, right: tuple) -> tuple | None
     # Pure constant comparison (e.g. x - x >= 0 -> 0 >= 0 -> True)
     if not terms:
         if op == "==":
-            return _make_lit(0.0 == rhs_const)
+            return _make_lit(0 == rhs_const)
         if op == "!=":
-            return _make_lit(0.0 != rhs_const)
+            return _make_lit(0 != rhs_const)
         if op == "<":
-            return _make_lit(0.0 < rhs_const)
+            return _make_lit(0 < rhs_const)
         if op == "<=":
-            return _make_lit(0.0 <= rhs_const)
+            return _make_lit(0 <= rhs_const)
         if op == ">":
-            return _make_lit(0.0 > rhs_const)
+            return _make_lit(0 > rhs_const)
         if op == ">=":
-            return _make_lit(0.0 >= rhs_const)
+            return _make_lit(0 >= rhs_const)
         return None
 
     # Single atom with unit coefficient: `±x <op> c`
@@ -469,7 +469,7 @@ def _canonicalize_linear_cmp(op: str, left: tuple, right: tuple) -> tuple | None
             pos, neg = a2, a1
         else:
             return None
-        if rhs_const == 0.0:
+        if rhs_const == 0:
             # `a - b >= 0` -> `a >= b` (oriented canonically)
             if _var_blind_key(pos) > _var_blind_key(neg):
                 return ("cmp", _FLIP_CMP[op], neg, pos)
@@ -547,8 +547,8 @@ def _cmp_implies(stronger: tuple, weaker: tuple) -> bool:
         return False
     if not (_is_numeric_lit(stronger[3]) and _is_numeric_lit(weaker[3])):
         return False
-    op1, v1 = stronger[1], float(stronger[3][2])
-    op2, v2 = weaker[1], float(weaker[3][2])
+    op1, v1 = stronger[1], stronger[3][2]
+    op2, v2 = weaker[1], weaker[3][2]
     # Lower bounds: x > v1 or x >= v1
     if op1 == ">=" and op2 == ">=":
         return v1 >= v2
