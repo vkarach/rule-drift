@@ -164,3 +164,32 @@ def test_dev_b_expr_container_in_membership_dogfood_regression():
     assert drift[0].rule == "RD002"
     assert drift[0].difference[0] == "diverges when: active && region == 'DE'"
     assert drift[0].difference[1].startswith("witness: ")
+
+
+def test_dev_b_predicate_in_and_not_in_lowering():
+    # Exact tuple shape emitted by PR #13 `adapters/python.py` for `in` and `not in`!
+    accept_in = (
+        "and",
+        ("attr", "$0", "active"),
+        ("predicate", "in", ("attr", "$0", "region"), ("expr", '("SK", "CZ", "DE")')),
+    )
+    reject_not_in = (
+        "or",
+        ("not", ("attr", "$0", "active")),
+        ("predicate", "not in", ("attr", "$0", "region"), ("expr", '("SK", "CZ", "DE")')),
+    )
+    f_accept = _frag("portal.py", 1, "portal", accept_in)
+    f_reject = Fragment(
+        language="python",
+        loc=Location("api.py", 1, 4),
+        span=(10, 40),
+        symbol="api",
+        form="reject",
+        tree=reject_not_in,
+        bindings=(("$0", "req"),),
+        text="",
+    )
+    assert normalize(f_accept) == normalize(f_reject)
+    findings = detect([f_accept, f_reject])
+    assert len(findings) == 1
+    assert findings[0].rule == "RD001"

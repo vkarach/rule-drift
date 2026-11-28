@@ -194,7 +194,11 @@ def _canonicalize_raw(node: Any) -> tuple:
         return ("attr", _canonicalize_raw(node[1]), str(node[2]))
 
     if tag == "predicate" and len(node) == 4:
-        pred_op = _OP_ALIASES.get(str(node[1]), str(node[1]))
+        raw_pred_op = str(node[1])
+        if raw_pred_op in ("in", "not in"):
+            mem_tag = "in" if raw_pred_op == "in" else "not_in"
+            return _canonicalize_raw((mem_tag, node[2], node[3]))
+        pred_op = _OP_ALIASES.get(raw_pred_op, raw_pred_op)
         if pred_op in COMPARE_OPS:
             return ("cmp", pred_op, _canonicalize_raw(node[2]), _canonicalize_raw(node[3]))
         return ("predicate", pred_op, _canonicalize_raw(node[2]), _canonicalize_raw(node[3]))
