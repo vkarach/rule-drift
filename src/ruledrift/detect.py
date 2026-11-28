@@ -29,6 +29,7 @@ from .normalize import (
     has_domain_anchor,
     normalize_with_names,
     render_tree,
+    shared_attribute_marks,
 )
 from .prover import (
     SemanticFingerprint,
@@ -216,7 +217,7 @@ def _check_aligned_pair_drift(
     max_extra_terms: int = 1,
     names1: Mapping[str, str] | None = None,
     names2: Mapping[str, str] | None = None,
-) -> tuple[str, str, str | None] | None:
+) -> tuple[str, str | tuple, str | None] | None:
     """Check drift between two variable-aligned normalized trees `(a1, a2)`."""
     t1 = _conjunctive_terms(a1)
     t2 = _conjunctive_terms(a2)
@@ -260,24 +261,20 @@ def _check_aligned_pair_drift(
                 (first, n1), (second, n2) = sorted(
                     ((e1, names1), (e2, names2)), key=lambda side: render_tree(side[0], human=True)
                 )
-                s1, s2 = _show(first, n1), _show(second, n2)
                 witness = _numeric_counterexample(first, second, n1, n2)
                 if witness is None:
                     sem = semantic_compare(first, second, names=names)
                     if sem is not None and sem.compact_witness is not None:
                         witness = sem.compact_witness
-                return ("comparison", f"comparison differs: {s1} vs {s2}", witness)
+                return ("comparison", (first, second), witness)
 
         if _null_comparison_target(e1) is not None or _null_comparison_target(e2) is not None:
             target = _enum_comparison_target(e1)
             if target is not None and target == _enum_comparison_target(e2):
-                (first, n1), (second, n2) = sorted(
-                    ((e1, names1), (e2, names2)), key=lambda side: render_tree(side[0])
-                )
+                first, second = sorted((e1, e2), key=render_tree)
                 difference = semantic_compare(first, second, names=names)
                 if difference is not None and not difference.equivalent:
-                    s1, s2 = _show(first, n1), _show(second, n2)
-                    return ("comparison", f"comparison differs: {s1} vs {s2}", difference.compact_witness)
+                    return ("comparison", (first, second), difference.compact_witness)
 
     # Semantic Prover Drift on aligned trees
     fp1 = semantic_fingerprint(a1)
@@ -320,11 +317,12 @@ def _pair_drift(
     *,
     min_shared_terms: int = 2,
     max_extra_terms: int = 1,
-) -> tuple[str, str, str | None, tuple, tuple, dict[str, str]] | None:
-    """Return `(kind, headline, witness, aligned_t1, aligned_t2, names)` if c1 and c2 are drifted copies."""
+) -> tuple[str, str | tuple, str | None, tuple, tuple, dict[str, str]] | None:
+    """Return `(kind, detail, witness, aligned_t1, aligned_t2, names)` if c1 and c2 are drifted copies."""
+    marks = shared_attribute_marks(c1.tree, c2.tree)
     for a1, a2, rename1, rename2 in _iter_var_alignments(c1.tree, c2.tree):
-        names1 = {rename1.get(var, var): name for var, name in c1.names.items()}
-        names2 = {rename2.get(var, var): name for var, name in c2.names.items()}
+        names1 = marks | {rename1.get(var, var): name for var, name in c1.names.items()}
+        names2 = marks | {rename2.get(var, var): name for var, name in c2.names.items()}
         res = _check_aligned_pair_drift(
             a1,
             a2,
@@ -336,6 +334,25 @@ def _pair_drift(
         if res is not None:
             return (res[0], res[1], res[2], a1, a2, {**names2, **names1})
     return None
+
+
+def _sites(items: Iterable[_NormItem], limit: int = 3) -> str:
+    locs = list(dict.fromkeys(f"{m.fragment.loc.file}:{m.fragment.loc.start_line}" for m in items))
+    shown = ", ".join(locs[:limit])
+    return f"{shown} +{len(locs) - limit} more" if len(locs) > limit else shown
+
+
+def _copies_on_each_side(
+    items: Sequence[_NormItem], first: tuple, second: tuple,
+) -> tuple[list[_NormItem], list[_NormItem]]:
+    keys = render_tree(first, human=True), render_tree(second, human=True)
+    sides: tuple[list[_NormItem], list[_NormItem]] = ([], [])
+    for item in items:
+        shown = {render_tree(term, human=True) for term in _conjunctive_terms(item.norm_tree)}
+        has_first, has_second = (key in shown for key in keys)
+        if has_first != has_second:
+            sides[has_second].append(item)
+    return sides
 
 
 def _stable_finding_id(group_keys: Iterable[str]) -> str:
@@ -404,7 +421,7 @@ def detect(
 
     # 3. Connect drifted equivalence classes within the same language
     uf = _UnionFind(len(classes))
-    edge_diffs: dict[tuple[int, int], tuple[str, str | None]] = {}
+    edge_diffs: dict[tuple[int, int], tuple[str, str | tuple, str | None]] = {}
     edge_pairs: dict[tuple[int, int], tuple[tuple, tuple, dict[str, str]]] = {}
     for i in range(len(classes)):
         for j in range(i + 1, len(classes)):
@@ -413,7 +430,7 @@ def detect(
             drift = _pair_drift(classes[i], classes[j])
             if drift is not None:
                 uf.union(i, j)
-                edge_diffs[(i, j)] = (drift[1], drift[2])
+                edge_diffs[(i, j)] = (drift[0], drift[1], drift[2])
                 edge_pairs[(i, j)] = (drift[3], drift[4], drift[5])
 
     components: dict[int, list[int]] = {}
@@ -455,11 +472,12 @@ def detect(
 
             headlines: dict[str, str] = {}
             witnesses: set[str] = set()
-            for (i, j), (headline, witness) in sorted(edge_diffs.items()):
+            comparisons: dict[tuple[str, str], tuple[list[_NormItem], list[_NormItem]]] = {}
+            for (i, j), (kind, detail, witness) in sorted(edge_diffs.items()):
                 if not (i in comp_set and j in comp_set):
                     continue
-                if headline.startswith("extra/missing term: "):
-                    label = headline.removeprefix("extra/missing term: ")
+                if kind == "extra_term":
+                    label = detail.removeprefix("extra/missing term: ")
                     t_a, t_b, names = edge_pairs[(i, j)]
                     extra = _conjunctive_terms(t_a) ^ _conjunctive_terms(t_b)
                     # Copies name their locals differently, so terms match on placeholder text
@@ -471,27 +489,38 @@ def detect(
                     max_cnt = max(per_copy_counts, default=0)
                     present_cnt = sum(1 for c in per_copy_counts if c == max_cnt)
                     if max_cnt > 0 and present_cnt < total_copies:
-                        absent_locs = [
-                            f"{m.fragment.loc.file}:{m.fragment.loc.start_line}"
-                            for m, c in zip(comp_items, per_copy_counts)
-                            if c < max_cnt
-                        ]
-                        absent_s = ", ".join(absent_locs[:3])
-                        if len(absent_locs) > 3:
-                            absent_s += f" +{len(absent_locs) - 3} more"
+                        absent_s = _sites(m for m, c in zip(comp_items, per_copy_counts) if c < max_cnt)
                         headlines.setdefault(
                             key,
                             f"missing term: {label} (absent in {absent_s}; present in {present_cnt} of {total_copies} copies)",
                         )
                     else:
-                        headlines.setdefault(key, headline)
+                        headlines.setdefault(key, detail)
                     sem = semantic_compare(t_a, t_b, names=names)
-                    if sem is not None and sem.compact_witness is not None:
-                        witnesses.add(f"witness: {sem.compact_witness}")
+                    if sem is not None:
+                        witness = sem.compact_witness
+                elif kind == "comparison":
+                    t_a, _, names = edge_pairs[(i, j)]
+                    first, second = detail
+                    near, far = classes[i].members, classes[j].members
+                    if first not in _conjunctive_terms(t_a):
+                        near, far = far, near
+                    sides = comparisons.setdefault((_show(first, names), _show(second, names)), ([], []))
+                    for side, pair, found in zip(sides, (near, far), _copies_on_each_side(comp_items, first, second)):
+                        side.extend((*pair, *found))
                 else:
+                    ends = sorted(
+                        (classes[i].members, classes[j].members), key=lambda m: _frag_sort_key(m[0].fragment)
+                    )
+                    headline = f"{detail} [{_sites(ends[0])} vs {_sites(ends[1])}]"
                     headlines.setdefault(headline, headline)
-                    if witness is not None:
-                        witnesses.add(f"witness: {witness}")
+                if witness is not None:
+                    witnesses.add(f"witness: {witness}")
+
+            for shown, sides in comparisons.items():
+                copies = (_sites(sorted(side, key=lambda m: _frag_sort_key(m.fragment))) for side in sides)
+                headline = "comparison differs: " + " vs ".join(f"{s} ({c})" for s, c in zip(shown, copies))
+                headlines.setdefault(headline, headline)
 
             # Put crisp human-readable headlines first, compact witness entries after (for JSON/HTML/agents)
             differences = sorted(headlines.values()) + sorted(witnesses)

@@ -121,6 +121,31 @@ def test_long_list_of_copies_without_a_term_is_shortened():
     assert "absent in short0.py:1, short1.py:1, short2.py:1 +1 more; present in 1 of 5" in finding.difference[0]
 
 
+def test_comparison_drift_lists_every_copy_on_each_side():
+    shared = attrs("a", "b")
+    strict, loose = cmp(">", 30), cmp(">=", 30)
+    copies = [
+        fragment("api.py", *shared, *attrs("c"), strict),
+        fragment("batch.py", *shared, loose),
+        fragment("portal.py", *shared, *attrs("c"), loose),
+    ]
+
+    (finding,) = detect(copies)
+
+    assert "comparison differs: x > 30 (api.py:1) vs x >= 30 (batch.py:1, portal.py:1)" in finding.difference
+
+
+def test_long_side_of_a_comparison_is_shortened():
+    copies = [fragment("a.py", READY, cmp(">", 5))]
+    copies += [fragment(f"b{i}.py", READY, cmp(">=", 5)) for i in range(5)]
+
+    (finding,) = detect(copies)
+
+    assert finding.difference[0] == (
+        "comparison differs: x > 5 (a.py:1) vs x >= 5 (b0.py:1, b1.py:1, b2.py:1 +2 more)"
+    )
+
+
 def test_drift_too_large_to_prove_has_no_witness():
     (finding,) = detect([fragment("a.py", *MANY), fragment("b.py", *MANY[:-1])])
 
@@ -214,6 +239,26 @@ def test_receiver_keeps_its_own_name():
     (finding,) = detect([full, named("b.py", ["self", "user"], ready, ("attr", "$1", "ok"))])
 
     assert finding.difference[0].startswith("missing term: allowed(self, user) (absent in b.py:1")
+
+
+def two_objects(file, *terms):
+    return named(file, ["a", "b"], ("attr", "$0", "ok"), ("attr", "$1", "ok"), *terms)
+
+
+def test_comparison_of_one_attribute_on_two_objects_names_both():
+    left, right = ("attr", "$0", "x"), ("attr", "$1", "x")
+    (finding,) = detect(
+        [two_objects("a.py", ("cmp", "<", left, right)), two_objects("b.py", ("cmp", "<=", left, right))]
+    )
+
+    assert finding.difference[0] == "comparison differs: a.x < b.x (a.py:1) vs a.x <= b.x (b.py:1)"
+    assert "a.x == b.x" in report_text(finding)
+
+
+def test_witness_tells_two_objects_with_one_attribute_apart():
+    (finding,) = detect([two_objects("a.py", ("attr", "$0", "x")), two_objects("b.py")])
+
+    assert finding.difference[-1] == "witness: a.ok=true, b.ok=true, x=false"
 
 
 def test_renaming_flips_a_comparison_to_keep_operand_order():
