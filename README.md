@@ -69,7 +69,7 @@ terminal or `NO_COLOR` is set.
 | ✓ PASSED | 0 | no problem at or above the `fail_on` level |
 | ✗ BLOCKED | 1 | a rule was violated, the patch must not be merged |
 | INCOMPLETE CHECK | 2 | some files could not be read; the rest was checked, this is not a pass |
-| ! NOT CHECKED | 2 | the check could not run: wrong path, bad config, unknown git revision |
+| ! NOT CHECKED | 2 | the check could not run: wrong path, no Python or JavaScript files, bad config, unknown git revision |
 
 ## Rules
 
