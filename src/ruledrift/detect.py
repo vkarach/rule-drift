@@ -531,10 +531,11 @@ def detect(
                 continue
             if drift is None and shared_history and len(left.names) <= 1 and len(right.names) <= 1:
                 names = {**right.names, **left.names}
-                difference = semantic_compare(left.tree, right.tree, names=names)
+                num_formats = {**right.hex_formats, **left.hex_formats}
+                difference = semantic_compare(left.tree, right.tree, names=names, num_formats=num_formats)
                 if difference is not None and difference.compact_witness:
                     drift = ("history", "These conditions matched in the base revision.",
-                             difference.compact_witness, left.tree, right.tree, names)
+                             difference.compact_witness, left.tree, right.tree, names, num_formats)
             if drift is not None:
                 uf.union(i, j)
                 edge_diffs[(i, j)] = (drift[0], drift[1], drift[2])
