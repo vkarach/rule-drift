@@ -1,9 +1,11 @@
 from collections.abc import Iterator
 from math import isfinite
+from typing import Literal
 
 from tree_sitter import Node, Tree
 
 from ..model import Fragment, Location
+from ._syntax import guard_group
 from ._syntax import source_text as _text
 from ._syntax import unwrap_parentheses as _unwrap
 from ._syntax import walk
@@ -21,37 +23,82 @@ _PREDICATES = {"==", "!=", "in", "instanceof"}
 
 
 def extract(file: str, tree: Tree, source: bytes) -> list[Fragment]:
-    """Extract JavaScript arrow bodies and return conditions in source order."""
+    """Extract JavaScript arrow, return, and guard conditions in source order."""
     fragments: list[Fragment] = []
     scope_names: dict[Node, set[str]] = {}
+    grouped_guards: set[Node] = set()
     for node in walk(tree.root_node):
-        if node.type == "arrow_function":
-            scope = node
-            expression = node.child_by_field_name("body")
-        elif node.type == "return_statement":
-            scope = _enclosing_function(node)
-            expression = next((child for child in node.named_children if not child.is_extra), None)
+        if node.type not in {"if_statement", "arrow_function", "return_statement"}:
+            continue
+        if node in grouped_guards:
+            grouped_guards.remove(node)
+            continue
+        scope = node if node.type == "arrow_function" else _enclosing_function(node)
+        if scope is None:
+            continue
+        form: Literal["accept", "reject"] = "accept"
+        if node.type == "if_statement":
+            group = guard_group(node, source, grouped_guards, _guard)
+            if group is None:
+                continue
+            expressions, outcome = group
+            form = "accept" if outcome == "true" else "reject"
         else:
-            continue
-        if scope is None or expression is None or expression.has_error or not _is_condition(_unwrap(expression)):
-            continue
+            expression = node.child_by_field_name("body") if node.type == "arrow_function" else _first_child(node)
+            if expression is None or expression.has_error or not _is_condition(_unwrap(expression)):
+                continue
+            expressions = [expression]
 
+        first, last = expressions[0], expressions[-1]
         bindings: dict[str, str] = {}
-        local_names = _local_names(expression, scope, source, scope_names)
-        condition = _condition_tree(expression, source, local_names, bindings)
+        local_names = _local_names(first, scope, source, scope_names)
+        terms = [_condition_tree(expression, source, local_names, bindings) for expression in expressions]
+        condition = terms[0] if len(terms) == 1 else ("or", *terms)
         if isinstance(condition, str):
             condition = ("name", condition)
         fragments.append(Fragment(
             language="javascript",
-            loc=Location(file, expression.start_point.row + 1, expression.end_point.row + 1),
-            span=(expression.start_byte, expression.end_byte),
+            loc=Location(file, first.start_point.row + 1, last.end_point.row + 1),
+            span=(last.start_byte, last.end_byte),
             symbol=_function_name(scope, source),
-            form="accept",
+            form=form,
             tree=condition,
             bindings=tuple((placeholder, name) for name, placeholder in bindings.items()),
-            text=_text(expression, source),
+            text=" || ".join(_text(expression, source) for expression in expressions),
         ))
     return fragments
+
+
+def _first_child(node: Node) -> Node | None:
+    return next((child for child in node.named_children if not child.is_extra), None)
+
+
+def _guard(node: Node, source: bytes) -> tuple[Node, str] | None:
+    if node.type != "if_statement" or node.has_error or node.child_by_field_name("alternative") is not None:
+        return None
+    if node.parent is None or node.parent.type != "statement_block":
+        return None
+    header = node.child_by_field_name("condition")
+    statement = node.child_by_field_name("consequence")
+    if header is None or statement is None:
+        return None
+    condition = _first_child(header)
+    if condition is None:
+        return None
+    if statement.type == "statement_block":
+        statements = [child for child in statement.named_children if not child.is_extra]
+        if len(statements) != 1:
+            return None
+        statement = statements[0]
+    value = _first_child(statement)
+    if value is None:
+        return None
+    value = _unwrap(value)
+    if statement.type == "return_statement" and value.type in {"false", "null", "true"}:
+        return condition, value.type
+    if statement.type == "throw_statement":
+        return condition, "throw " + _text(value, source)
+    return None
 
 
 def _is_condition(node: Node) -> bool:
@@ -166,6 +213,14 @@ def _condition_tree(
         left, right = node.child_by_field_name("left"), node.child_by_field_name("right")
         if operator in _LOGICAL:
             return (_LOGICAL[operator], term(left), term(right))
+        if operator in {"!=", "!=="}:
+            null_on_left = _unwrap(left).type == "null"
+            if null_on_left or _unwrap(right).type == "null":
+                if null_on_left:
+                    left, right = right, left
+                # Only loose inequality excludes both null and undefined.
+                tag = "cmp" if operator == "!=" else "predicate"
+                return (tag, operator, term(left), term(right))
         if operator in _COMPARISONS:
             return ("cmp", _COMPARISONS[operator], term(left), term(right))
         if operator in _PREDICATES:

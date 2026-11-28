@@ -41,10 +41,11 @@ def test_javascript_patch_b_has_three_fragments_in_source_order():
 
 def test_same_rule_in_javascript_and_python_is_reported_per_language():
     python = PATCH_B_PY.read_bytes()
-    fragments = adapters.extract("python", "dispatch.py", parse("python", python), python)
-    fragments += extract(PATCH_B_JS.read_bytes())
+    py_fragments = adapters.extract("python", "dispatch.py", parse("python", python), python)
+    js_fragments = extract(PATCH_B_JS.read_bytes())
 
-    findings = detect(fragments)
+    assert [fragment.tree for fragment in py_fragments] == [fragment.tree for fragment in js_fragments]
+    findings = detect(py_fragments + js_fragments)
 
     assert [(finding.rule, finding.risk, finding.edits_required) for finding in findings] == [("RD001", "MEDIUM", 3)] * 2
     assert sorted([fragment.language for fragment in finding.locations] for finding in findings) == [

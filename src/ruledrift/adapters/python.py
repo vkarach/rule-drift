@@ -6,6 +6,7 @@ from typing import Literal
 from tree_sitter import Node, Tree
 
 from ..model import Fragment, Location
+from ._syntax import guard_group
 from ._syntax import source_text as _text
 from ._syntax import unwrap_parentheses as _unwrap
 from ._syntax import walk as _walk
@@ -40,10 +41,11 @@ def extract(file: str, tree: Tree, source: bytes) -> list[Fragment]:
                 continue
             symbol = _text(scope.child_by_field_name("name"), source)
             if node.type == "if_statement":
-                group = _guard_group(node, source, grouped_guards)
+                group = guard_group(node, source, grouped_guards, _guard)
                 if group is None:
                     continue
-                expressions, form = group
+                expressions, outcome = group
+                form = "accept" if outcome == "true" else "reject"
             else:
                 expressions = _accept_condition(_return_value(node))
         elif node.type == "lambda":
@@ -106,26 +108,6 @@ def _guard(node: Node, source: bytes) -> tuple[Node, str] | None:
         if value is not None and (outcome := _unwrap(value).type) in {"false", "none", "true"}:
             return condition, outcome
     return None
-
-
-def _guard_group(
-    node: Node, source: bytes, grouped: set[Node],
-) -> tuple[list[Node], Literal["accept", "reject"]] | None:
-    guard = _guard(node, source)
-    if guard is None:
-        return None
-    condition, outcome = guard
-    expressions = [condition]
-    sibling = node.next_named_sibling
-    while sibling is not None:
-        if not sibling.is_extra:
-            guard = _guard(sibling, source)
-            if guard is None or guard[1] != outcome:
-                break
-            expressions.append(guard[0])
-            grouped.add(sibling)
-        sibling = sibling.next_named_sibling
-    return expressions, "accept" if outcome == "true" else "reject"
 
 
 def _enclosing_function(node: Node) -> Node | None:
