@@ -87,6 +87,7 @@ def test_unreadable_folder_is_not_silently_skipped(project, deny):
 def test_excluded_folder_may_be_unreadable(project, deny):
     write(project / "ruledrift.toml", 'exclude = ["secret/"]\n')
     write(project / "secret" / "b.py", "x = 1\n")
+    write(project / "a.py", "x = 1\n")
     deny(project / "secret")
     code, report = check(project)
     assert code == 0

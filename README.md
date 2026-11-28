@@ -69,7 +69,7 @@ terminal or `NO_COLOR` is set.
 | ✓ PASSED | 0 | no problem at or above the `fail_on` level |
 | ✗ BLOCKED | 1 | a rule was violated, the patch must not be merged |
 | INCOMPLETE CHECK | 2 | some files could not be read; the rest was checked, this is not a pass |
-| ! NOT CHECKED | 2 | the check could not run: wrong path, bad config, unknown git revision |
+| ! NOT CHECKED | 2 | the check could not run: wrong path, no Python or JavaScript files, bad config, unknown git revision |
 
 ## Rules
 
@@ -121,7 +121,7 @@ the time or the machine. The same code, rules and tool version give the same `re
 ```
 $ ruledrift check examples/patch_b --verify-repro
 ...
-reproducible: report.json sha256 5b6b08242259b65db870ad5eb938987f698d2c367c0b61c0db9a493b5bfe0b94
+reproducible: report.json sha256 dbcccd070dc21a305b83a46df7afb2afdb16693a84c82245f4cb8e9f451be77c
 ```
 
 Dependencies are pinned in `uv.lock`; the Docker image pins its base images by digest:
@@ -163,6 +163,16 @@ A snippet for `AGENTS.md` and a pre-commit hook: [docs/agent-integration.md](doc
 | `examples/patch_b`, `examples/patch_b_js` | ✗ BLOCKED, RD001: the rule is copied 3 times |
 | `examples/drift`, `examples/drift_js` | ✗ BLOCKED, RD002: `label` reached two copies of three |
 | `examples/registration` | ✗ BLOCKED, RD001: one registration check for web and mobile |
+
+## Check everything at once
+
+```
+uv run python tools/smoke.py
+```
+
+Runs every example and odd inputs — empty folder, syntax error, a file not in UTF-8, an unreadable
+file, a bad config, git with `--base` — and compares exit codes and output with the expected ones.
+The odd inputs are created in a temporary folder. Exit 0 means all 26 cases behave as expected.
 
 ## How it works
 

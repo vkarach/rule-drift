@@ -146,7 +146,7 @@ def _null_comparison_target(term: tuple) -> tuple | None:
 
 
 def _enum_comparison_target(term: tuple) -> tuple | None:
-    if term[0] == "cmp" and term[1] in ("==", "!=") and term[3][0:2] in (("lit", "str"), ("lit", "null")):
+    if term[0] == "cmp" and term[1] in ("==", "!=") and term[3][0:2] in (("lit", "str"), ("lit", "null"), ("lit", "undefined")):
         return term[2]
     return _null_comparison_target(term)
 
@@ -236,7 +236,21 @@ def _check_aligned_pair_drift(
         e1 = next(iter(only1))
         e2 = next(iter(only2))
         if e1[0] == "cmp" and e2[0] == "cmp" and e1[2] == e2[2]:
-            literal_cmp = e1[3][0] == "lit" and e2[3][0] == "lit" and (e1[1] != e2[1] or e1[3] != e2[3])
+            # Mutually exclusive string-equality cases (`type == "git"` vs `type == "tag"`)
+            # are separate dispatch branches, not one rule that drifted.
+            disjoint_str_eq = (
+                e1[1] == "=="
+                and e2[1] == "=="
+                and e1[3][0:2] == ("lit", "str")
+                and e2[3][0:2] == ("lit", "str")
+                and e1[3] != e2[3]
+            )
+            literal_cmp = (
+                not disjoint_str_eq
+                and e1[3][0] == "lit"
+                and e2[3][0] == "lit"
+                and (e1[1] != e2[1] or e1[3] != e2[3])
+            )
             relational_cmp = e1[3] == e2[3] and e1[1] != e2[1]
             if literal_cmp or relational_cmp:
                 s1, s2 = sorted((render_tree(e1, human=True), render_tree(e2, human=True)))
