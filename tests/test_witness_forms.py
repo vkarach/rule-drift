@@ -68,11 +68,11 @@ def test_javascript_test_without_a_formula_imports_both_copies(language):
     assert "Diverges when" not in result.source_code
 
 
-@pytest.mark.xfail(strict=True, reason="lstrip('./') also eats the dot of a hidden folder")
-def test_javascript_import_keeps_a_hidden_folder_name():
+@pytest.mark.parametrize("file", [".app/a.js", "./.app/a.js"])
+def test_javascript_import_keeps_a_hidden_folder_name(file):
     result = synthesize_witness_test(
         finding(
-            fragment(above(5), "a", "javascript", ".app/a.js"),
+            fragment(above(5), "a", "javascript", file),
             fragment(above(10), "b", "javascript", "b.js"),
         )
     )
