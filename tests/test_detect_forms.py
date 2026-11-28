@@ -191,7 +191,6 @@ def test_hint_aligns_a_term_missing_from_several_copies():
     assert build_hint("RD002", copies, (headline,)).startswith("Align 'ready' across f and g ")
 
 
-@pytest.mark.xfail(strict=True, reason="the term pattern stops at the first space")
 def test_hint_keeps_a_whole_comparison_term():
     headline = "missing term: total > 5 (absent in b.py:1; present in 1 of 2 copies)"
 

@@ -36,11 +36,18 @@ def text(tree, **kwargs):
         (("lit",), None),
         (("null",), None),
         (("none",), None),
-        (("global", "undefined"), None),
     ],
 )
 def test_adapter_literal_spellings_become_one_canonical_literal(raw, value):
     assert n.normalize_tree(("cmp", "==", X, raw)) == n.normalize_tree(("cmp", "==", X, lit(value)))
+
+
+@pytest.mark.parametrize("raw", [("global", "undefined"), ("expr", "undefined")])
+def test_undefined_stays_distinct_from_null(raw):
+    tree = n.normalize_tree(("cmp", "==", X, raw))
+
+    assert tree[3] == ("lit", "undefined", None)
+    assert tree != n.normalize_tree(("cmp", "==", X, lit(None)))
 
 
 @pytest.mark.parametrize("kind, raw", [("int", "ten"), ("float", "wide")])
