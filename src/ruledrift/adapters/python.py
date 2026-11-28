@@ -6,6 +6,9 @@ from typing import Literal
 from tree_sitter import Node, Tree
 
 from ..model import Fragment, Location
+from ._syntax import source_text as _text
+from ._syntax import unwrap_parentheses as _unwrap
+from ._syntax import walk as _walk
 
 _CONDITIONS = {
     "attribute", "boolean_operator", "call", "comparison_operator", "identifier", "not_operator",
@@ -125,15 +128,6 @@ def _guard_group(
     return expressions, "accept" if outcome == "true" else "reject"
 
 
-def _walk(root: Node, *, stop_at: frozenset[str] = frozenset()) -> Iterator[Node]:
-    pending = [root]
-    while pending:
-        node = pending.pop()
-        if node.type not in stop_at and not node.is_extra:
-            yield node
-            pending.extend(reversed(node.named_children))
-
-
 def _enclosing_function(node: Node) -> Node | None:
     parent = node.parent
     while parent is not None:
@@ -190,15 +184,6 @@ def _bound_names(target: Node | None, source: bytes) -> Iterator[str]:
     elif target.type in _TARGET_PATTERNS:
         for child in target.named_children:
             yield from _bound_names(child, source)
-
-
-def _unwrap(node: Node) -> Node:
-    while node.type == "parenthesized_expression":
-        inner = next((child for child in node.named_children if not child.is_extra), None)
-        if inner is None:
-            break
-        node = inner
-    return node
 
 
 def _condition_tree(
@@ -273,9 +258,3 @@ def _literal(node: Node, source: bytes) -> tuple:
     if isinstance(value, float) and isfinite(value):
         return ("lit", "float", value)
     return ("expr", text)
-
-
-def _text(node: Node | None, source: bytes) -> str:
-    if node is None:
-        return ""
-    return source[node.start_byte:node.end_byte].decode("utf-8", errors="replace")
