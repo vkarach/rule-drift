@@ -474,10 +474,17 @@ def detect(
     """Group duplicates (RD001) and find drift (RD002). Stage 1 (A2), stage 2 (A3, A4), stage 3 (A5, A6)."""
     # 1. Normalize and filter by min_terms (applied last per Plan L141) and domain anchor (A7)
     eligible: list[_NormItem] = []
+    # A one-term early exit is too weak to be a rule on its own, but it can be a copy of a
+    # copied rule that lost a term (`if (!o.ready) return false;` next to two full copies).
+    partial: set[Fragment] = set()
     for frag in fragments:
         norm_tree, names = normalize_with_names(frag)
-        if not norm_tree or count_terms(norm_tree) < min_terms:
+        if not norm_tree:
             continue
+        if count_terms(norm_tree) < min_terms:
+            if frag.form != "reject" or count_terms(norm_tree) != min_terms - 1:
+                continue
+            partial.add(frag)
         if not has_domain_anchor(norm_tree):
             continue
         canonical = render_tree(norm_tree)
@@ -534,6 +541,8 @@ def detect(
     ] if previous else []
     decisions = [{m.fragment.decision for m in c.members} for c in classes]
     homes = [{(m.fragment.loc.file, m.fragment.symbol) for m in c.members} for c in classes]
+    weak = [all(m.fragment in partial for m in c.members) for c in classes]
+    attached: set[int] = set()
     uf = _UnionFind(len(classes))
     edge_diffs: dict[tuple[int, int], tuple[str, str | tuple, str | None]] = {}
     edge_pairs: dict[tuple[int, int], tuple[tuple, tuple, dict[str, str], dict[int, str]]] = {}
@@ -549,8 +558,19 @@ def detect(
                 continue
             if not shared_history and _built_on_each_other(left, right):
                 continue
+            if weak[i] or weak[j]:
+                rule = j if weak[i] else i
+                part = i if weak[i] else j
+                # only next to a rule already copied into other functions, and only once
+                if weak[rule] or part in attached or len(homes[rule]) < 2 or homes[rule] & homes[part]:
+                    continue
+                drift = _pair_drift(left, right, min_shared_terms=1)
+                if drift is None or drift[0] != "extra_term":
+                    continue
+                attached.add(part)
             # Distinct observed actions alone give no evidence of a shared operation.
-            drift = _pair_drift(left, right)
+            else:
+                drift = _pair_drift(left, right)
             if drift and not shared_history and decisions[i].isdisjoint(decisions[j]) and all(
                 d.startswith("call ") for d in decisions[i] | decisions[j]
             ):
@@ -578,6 +598,8 @@ def detect(
     # 4. Build Findings
     findings: list[Finding] = []
     for comp_indices in components.values():
+        if all(weak[idx] for idx in comp_indices):
+            continue
         comp_items: list[_NormItem] = []
         group_keys: list[str] = []
         for idx in comp_indices:
