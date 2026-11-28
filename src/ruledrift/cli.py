@@ -7,6 +7,7 @@ from . import pipeline, repro, risk
 from .cache import Cache
 from .report.compare_report import names_for, to_compare, to_compare_json
 from .report.json_report import to_json
+from .report.sarif_report import to_sarif
 from .report.text_report import not_checked, to_text, use_color
 from .source import project_dir
 
@@ -42,6 +43,7 @@ def main(argv: list[str] | None = None) -> int:
         report_file = args.out / "report.json"
         args.out.mkdir(parents=True, exist_ok=True)
         report_file.write_text(to_json(report), encoding="utf-8", newline="\n")
+        (args.out / "report.sarif").write_text(to_sarif(report), encoding="utf-8", newline="\n")
         text = to_text(report, cfg.fail_on, use_color())
         if args.verify_repro:
             digest = repro.verify(report_file.read_bytes(), _rerun_args(args))
