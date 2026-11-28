@@ -16,12 +16,20 @@ from __future__ import annotations
 
 import hashlib
 from dataclasses import dataclass
+from itertools import permutations
 from typing import Iterable, Sequence
 
 from . import risk as risk_mod
 from .hints import build_hint
 from .model import RISK_ORDER, Finding, Fragment
-from .normalize import count_terms, has_domain_anchor, normalize, render_tree
+from .normalize import (
+    _collect_vars,
+    _rename_and_sort,
+    count_terms,
+    has_domain_anchor,
+    normalize,
+    render_tree,
+)
 from .prover import SemanticFingerprint, _is_num_lit, semantic_compare, semantic_fingerprint
 
 
@@ -131,15 +139,60 @@ def _numeric_counterexample(c1: tuple, c2: tuple) -> str | None:
     return None
 
 
-def _pair_drift(
-    c1: _EquivClass,
-    c2: _EquivClass,
+def _iter_var_alignments(t1: tuple, t2: tuple) -> list[tuple[tuple, tuple]]:
+    """Generate deterministic injective variable alignments between t1 and t2 (pinning `$self`).
+
+    Handles multi-object drift such as:
+      `rx.left > 0 and rx.days < 30 and patient.consent` (`patient=$0, rx=$1`)
+      vs `rx.left > 0 and rx.days < 30` (`rx=$0`)
+    by aligning `$0 -> $1` during pairwise comparison.
+    """
+    v1: set[str] = set()
+    v2: set[str] = set()
+    _collect_vars(t1, v1)
+    _collect_vars(t2, v2)
+
+    free1 = sorted(v for v in v1 if v != "$self")
+    free2 = sorted(v for v in v2 if v != "$self")
+
+    if free1 == free2 and len(free1) <= 1:
+        return [(t1, t2)]
+    if len(free1) > 4 or len(free2) > 4:
+        return [(t1, t2)]
+
+    pairs: list[tuple[tuple, tuple]] = [(t1, t2)]
+    seen: set[tuple[tuple, tuple]] = {(t1, t2)}
+
+    if len(free1) <= len(free2):
+        for target_subset in permutations(free2, len(free1)):
+            mapping = dict(zip(free1, target_subset))
+            a1 = _rename_and_sort(t1, mapping)
+            pair = (a1, t2)
+            if pair not in seen:
+                seen.add(pair)
+                pairs.append(pair)
+    else:
+        for target_subset in permutations(free1, len(free2)):
+            mapping = dict(zip(free2, target_subset))
+            a2 = _rename_and_sort(t2, mapping)
+            pair = (t1, a2)
+            if pair not in seen:
+                seen.add(pair)
+                pairs.append(pair)
+
+    return pairs
+
+
+def _check_aligned_pair_drift(
+    a1: tuple,
+    a2: tuple,
     *,
     min_shared_terms: int = 2,
     max_extra_terms: int = 1,
 ) -> tuple[str, str, str | None] | None:
-    """Return `(kind, headline, witness)` if equivalence classes c1 and c2 represent drifted copies."""
-    t1, t2 = c1.terms, c2.terms
+    """Check drift between two variable-aligned normalized trees `(a1, a2)`."""
+    t1 = _conjunctive_terms(a1)
+    t2 = _conjunctive_terms(a2)
     shared = t1 & t2
     only1 = t1 - t2
     only2 = t2 - t1
@@ -154,7 +207,6 @@ def _pair_drift(
             return ("extra_term", f"extra/missing term: {added}", None)
 
     # Drift A4: copies of 2+ terms differing in one comparison on the same operand
-    # (supports both literal bounds `amount > 0 vs >= 1` AND relational `balance >= total vs > total`)
     if len(t1) == len(t2) and len(t1) >= 2 and len(only1) == 1 and len(only2) == 1:
         e1 = next(iter(only1))
         e2 = next(iter(only2))
@@ -173,26 +225,24 @@ def _pair_drift(
                         witness = sem.compact_witness
                 return ("comparison", f"comparison differs: {s1} vs {s2}", witness)
 
-    # Semantic Prover Drift: catches subtle branch/ternary/membership drift:
-    # - >= 3 shared essential atoms with Jaccard >= 0.50 (e.g. VIP !hold bypass bug), OR
-    # - >= 2 shared essential atoms with strict semantic implication & Jaccard >= 0.50
-    #   when enum/numeric membership tightened/loosened (e.g. region in ['SK','CZ','DE'] vs ['SK','CZ']).
-    # (Case 5 `ready && !hold` vs `ready && hold` has Jaccard = 0.0 -> never matched.)
-    if c1.sem_fp is not None and c2.sem_fp is not None:
-        ess1 = c1.sem_fp.essential_atoms
-        ess2 = c2.sem_fp.essential_atoms
+    # Semantic Prover Drift on aligned trees
+    fp1 = semantic_fingerprint(a1)
+    fp2 = semantic_fingerprint(a2)
+    if fp1 is not None and fp2 is not None:
+        ess1 = fp1.essential_atoms
+        ess2 = fp2.essential_atoms
         shared_ess = len(ess1 & ess2)
         sym_diff_ess = len(ess1 ^ ess2)
         has_theory = bool(
-            c1.sem_fp.enum_literals
-            or c2.sem_fp.enum_literals
-            or c1.sem_fp.num_thresholds
-            or c2.sem_fp.num_thresholds
-            or c1.sem_fp.rel_pairs
-            or c2.sem_fp.rel_pairs
+            fp1.enum_literals
+            or fp2.enum_literals
+            or fp1.num_thresholds
+            or fp2.num_thresholds
+            or fp1.rel_pairs
+            or fp2.rel_pairs
         )
         if (shared_ess >= 3 and sym_diff_ess <= 1) or (shared_ess >= 2 and sym_diff_ess == 0 and has_theory):
-            diff = semantic_compare(c1.tree, c2.tree)
+            diff = semantic_compare(a1, a2)
             if diff is not None and not diff.equivalent and diff.jaccard >= 0.50:
                 headline = (
                     f"diverges when: {diff.diff_formula}"
@@ -201,6 +251,26 @@ def _pair_drift(
                 )
                 return ("semantic", headline, diff.compact_witness)
 
+    return None
+
+
+def _pair_drift(
+    c1: _EquivClass,
+    c2: _EquivClass,
+    *,
+    min_shared_terms: int = 2,
+    max_extra_terms: int = 1,
+) -> tuple[str, str, str | None, tuple, tuple] | None:
+    """Return `(kind, headline, witness, aligned_t1, aligned_t2)` if c1 and c2 are drifted copies."""
+    for a1, a2 in _iter_var_alignments(c1.tree, c2.tree):
+        res = _check_aligned_pair_drift(
+            a1,
+            a2,
+            min_shared_terms=min_shared_terms,
+            max_extra_terms=max_extra_terms,
+        )
+        if res is not None:
+            return (res[0], res[1], res[2], a1, a2)
     return None
 
 
@@ -278,7 +348,7 @@ def detect(
             if drift is not None:
                 uf.union(i, j)
                 edge_diffs[(i, j)] = (drift[1], drift[2])
-                edge_pairs[(i, j)] = (classes[i].tree, classes[j].tree)
+                edge_pairs[(i, j)] = (drift[3], drift[4])
 
     components: dict[int, list[int]] = {}
     for idx in range(len(classes)):
@@ -315,11 +385,7 @@ def detect(
         differences: list[str] = []
         if is_drift:
             comp_set = set(comp_indices)
-            term_counts: dict[tuple, int] = {}
             total_copies = len(comp_items)
-            for item in comp_items:
-                for term in _conjunctive_terms(item.norm_tree):
-                    term_counts[term] = term_counts.get(term, 0) + 1
 
             headlines: set[str] = set()
             witnesses: set[str] = set()
@@ -328,24 +394,23 @@ def detect(
                     continue
                 if headline.startswith("extra/missing term: "):
                     label = headline.removeprefix("extra/missing term: ")
-                    matched_term = None
-                    matched_cnt = None
-                    for term, cnt in term_counts.items():
-                        if render_tree(term, human=True) == label:
-                            matched_term = term
-                            matched_cnt = cnt
-                            break
-                    if matched_term is not None and matched_cnt is not None and matched_cnt < total_copies:
+                    per_copy_counts = [
+                        sum(1 for term in _conjunctive_terms(m.norm_tree) if render_tree(term, human=True) == label)
+                        for m in comp_items
+                    ]
+                    max_cnt = max(per_copy_counts, default=0)
+                    present_cnt = sum(1 for c in per_copy_counts if c == max_cnt)
+                    if max_cnt > 0 and present_cnt < total_copies:
                         absent_locs = [
                             f"{m.fragment.loc.file}:{m.fragment.loc.start_line}"
-                            for m in comp_items
-                            if matched_term not in _conjunctive_terms(m.norm_tree)
+                            for m, c in zip(comp_items, per_copy_counts)
+                            if c < max_cnt
                         ]
                         absent_s = ", ".join(absent_locs[:3])
                         if len(absent_locs) > 3:
                             absent_s += f" +{len(absent_locs) - 3} more"
                         headlines.add(
-                            f"missing term: {label} (absent in {absent_s}; present in {matched_cnt} of {total_copies} copies)"
+                            f"missing term: {label} (absent in {absent_s}; present in {present_cnt} of {total_copies} copies)"
                         )
                     else:
                         headlines.add(headline)

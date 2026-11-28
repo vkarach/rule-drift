@@ -206,3 +206,33 @@ def test_delegates_to_risk_for_rule_when_present(monkeypatch):
     monkeypatch.setattr(risk, "for_rule", lambda r: "HIGH" if r == "RD001" else "LOW", raising=False)
     findings = detect(PATCH_B)
     assert findings[0].risk == "HIGH"
+
+
+def test_rd002_extra_term_on_second_object_aligns_variables():
+    # Exact bug report:
+    # Copy 1: rx.left > 0 and rx.days < 30 and patient.consent  (`patient=$0, rx=$1`)
+    # Copy 2: rx.left > 0 and rx.days < 30                      (`rx=$0`)
+    with_consent = (
+        "and",
+        ("cmp", ">", ("attr", "rx", "left"), 0),
+        ("cmp", "<", ("attr", "rx", "days"), 30),
+        ("attr", "patient", "consent"),
+    )
+    without_consent = (
+        "and",
+        ("cmp", ">", ("attr", "rx", "left"), 0),
+        ("cmp", "<", ("attr", "rx", "days"), 30),
+    )
+    f1 = _frag("portal.py", 4, "portal", with_consent, bindings=(("$0", "rx"), ("$1", "patient")))
+    f2 = _frag("batch.py", 9, "batch", without_consent, bindings=(("$0", "rx"),))
+
+    findings = detect([f1, f2])
+    assert len(findings) == 1
+    f = findings[0]
+    assert f.rule == "RD002"
+    assert f.risk == "HIGH"
+    assert f.edits_required == 2
+    assert f.difference[0] == "missing term: consent (absent in batch.py:9; present in 1 of 2 copies)"
+    assert f.difference[1].startswith("witness: ")
+    assert "consent=false" in f.difference[1]
+    assert "batch.py:9" in f.hint
