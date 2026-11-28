@@ -1,7 +1,5 @@
 # RuleDrift - team plan
 
-Draft for team review. Edit this file in the `docs/plan` branch, then merge into `main`.
-
 ## Goal
 
 A reproducible check for AI-generated code that finds one business rule (a condition)
