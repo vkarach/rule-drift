@@ -215,6 +215,7 @@ def test_nullish_vs_string_check_still_reports_comparison_drift():
     [finding] = detect(fragments)
     assert (finding.rule, finding.risk) == ("RD002", "HIGH")
     assert "comparison differs" in finding.difference[0]
+    assert any(line.startswith("witness: ") for line in finding.difference[1:])
 
 
 @pytest.mark.parametrize(("language", "source"), [

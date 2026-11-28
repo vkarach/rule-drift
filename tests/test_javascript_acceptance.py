@@ -73,7 +73,7 @@ def test_renaming_order_negation_and_existence_checks(tmp_path, first, second, r
 
 
 @pytest.mark.parametrize("existing_files", [1, 2])
-def test_base_reports_an_untracked_javascript_copy_and_names_the_existing_rule(tmp_path, existing_files):
+def test_base_reports_an_untracked_javascript_copy_and_names_the_existing_rule(tmp_path, capsys, existing_files):
     for index in range(existing_files):
         (tmp_path / f"old_{index}.js").write_text(RULE, encoding="utf-8")
     subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
@@ -86,11 +86,14 @@ def test_base_reports_an_untracked_javascript_copy_and_names_the_existing_rule(t
     )
     (tmp_path / "new.js").write_text(RULE, encoding="utf-8")
 
-    code, result = check(tmp_path, tmp_path / "out", "--base", "HEAD", "--no-cache")
+    code, result = check(tmp_path, tmp_path / "out", "--base", "HEAD", "--format", "agent", "--no-cache")
     [finding] = json.loads(result)["findings"]
 
     assert (code, finding["rule"], finding["introduced_by_patch"]) == (1, "RD003", True)
     assert "old_0.js:1" in finding["hint"] and "new.js:1" in finding["hint"]
+    output = capsys.readouterr().out
+    assert output.startswith("RULEDRIFT BLOCKED")
+    assert f"  fix: {finding['hint']}" in output
 
 
 def test_javascript_report_is_reproducible(tmp_path, capsys):
