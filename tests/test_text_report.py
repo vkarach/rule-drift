@@ -23,7 +23,7 @@ def _report(*findings: Finding, risk="LOW", base="") -> Report:
 
 
 def test_verdict_is_the_first_line():
-    assert to_text(_report(DUPLICATE, risk="MEDIUM")).startswith("✗ BLOCKED — 1 problem, merge not allowed")
+    assert to_text(_report(DUPLICATE, risk="MEDIUM")).startswith("✗ BLOCKED — 1 problem")
     assert to_text(_report()).startswith("✓ PASSED — no problems found")
 
 

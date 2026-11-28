@@ -60,7 +60,7 @@ def verdict(report: Report, fail_on: str) -> tuple[str, str]:
     if count := len(report.unreadable):  # an incomplete check is never a pass
         return "INCOMPLETE CHECK", f"not a pass: {_plural(count, 'path')} could not be read"
     if RISK_ORDER[report.risk] >= RISK_ORDER[fail_on]:
-        return "BLOCKED", f"{_plural(len(judged), 'problem')}, merge not allowed"
+        return "BLOCKED", _plural(len(judged), 'problem')
     if judged:
         return "PASSED", f"{_plural(len(judged), 'problem')} below the {fail_on} limit"
     return "PASSED", "no problems found"

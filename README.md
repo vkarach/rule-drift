@@ -49,7 +49,7 @@ uv run ruledrift check examples/patch_b
 ```
 
 ```
-✗ BLOCKED — 1 problem, merge not allowed
+✗ BLOCKED — 1 problem
 
 1. Same condition copied in 3 places  [RD001 · MEDIUM]
    o.ready and not o.hold
