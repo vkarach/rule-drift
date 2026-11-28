@@ -142,3 +142,22 @@ def test_js_undefined_existence_check_and_human_render_without_internal_tags():
     assert render_tree(("destructured", "parameter[0].ready", ("var", "$0")), human=True) == "ready"
     assert render_tree(("predicate", "instanceof", ("var", "$0"), ("sym", "Error")), human=True) == "$0 instanceof Error"
     assert render_tree(("subscript", ("var", "$0"), ("lit", "str", "key")), human=True) == "$0['key']"
+
+
+def test_negated_arithmetic_and_subscript_placeholder_lowering():
+    from ruledrift.normalize import normalize_with_names, render_tree
+
+    # Negating opaque arithmetic expressions must keep parentheses: !(a.i - b.i)
+    assert render_tree(("not", ("opaque", "a.i - b.i")), human=True) == "!(a.i - b.i)"
+    assert render_tree(("not", ("opaque", "(a.i - b.i)")), human=True) == "!(a.i - b.i)"
+    assert render_tree(("not", ("opaque", "(a) - (b)")), human=True) == "!((a) - (b))"
+
+    # Raw "$0" inside subscript/optional_subscript must be lowered to ("var", "$0") and named cleanly
+    frag = _frag(
+        ("and", ("not", ("subscript", "$0", ("global", "kNeedDrain"))), ("attr", "$0", "ready")),
+        bindings=(("$0", "client"),),
+    )
+    tree, names = normalize_with_names(frag)
+    rendered = render_tree(tree, human=True, names=names)
+    assert "!client[kNeedDrain]" in rendered
+    assert "$(" not in rendered and "$0" not in rendered

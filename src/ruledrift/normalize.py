@@ -304,18 +304,28 @@ def _canonicalize_raw(node: Any) -> tuple:
     if tag in COMPARE_OPS and len(node) == 3:
         return ("cmp", str(tag), _canonicalize_raw(node[1]), _canonicalize_raw(node[2]))
 
-    if tag == "call" and len(node) >= 2:
+    if tag in ("subscript", "optional_subscript") and len(node) == 3:
+        return (tag, _canonicalize_raw(node[1]), _canonicalize_raw(node[2]))
+
+    if tag in ("call", "optional_call") and len(node) >= 2:
         fn = node[1]
-        if isinstance(fn, str):
+        if isinstance(fn, str) and not fn.startswith("$"):
             norm_fn: Any = fn
         elif isinstance(fn, tuple) and len(fn) == 2 and fn[0] in ("name", "sym") and not str(fn[1]).startswith("$"):
             norm_fn = str(fn[1])
         else:
             norm_fn = _canonicalize_raw(fn)
         norm_args = tuple(_canonicalize_raw(a) for a in node[2:])
-        return ("call", norm_fn, *norm_args)
+        return (tag, norm_fn, *norm_args)
 
-    return (tag, *(c if isinstance(c, str) else _canonicalize_raw(c) for c in node[1:]))
+    return (
+        tag,
+        *(
+            _canonicalize_raw(c) if (isinstance(c, str) and c.startswith("$"))
+            else (c if isinstance(c, str) else _canonicalize_raw(c))
+            for c in node[1:]
+        ),
+    )
 
 
 def _fold_bool_literals(node: tuple) -> tuple:
@@ -748,8 +758,10 @@ def has_domain_anchor(node: tuple) -> bool:
         return has_domain_anchor(node[1])
     if tag in ("and", "or"):
         return any(has_domain_anchor(c) for c in node[1:])
-    if tag in _BINARY_TAGS:
+    if tag in _BINARY_TAGS or tag in ("subscript", "optional_subscript"):
         return has_domain_anchor(node[1]) or has_domain_anchor(node[2])
+    if tag == "optional_call":
+        return True
     if tag == "cmp":
         return has_domain_anchor(node[2]) or has_domain_anchor(node[3])
     return False
@@ -782,6 +794,40 @@ def _drop_existence_checks(node: tuple) -> tuple:
     return node
 
 
+_NOT_OP_CHARS = frozenset(" +-*/%&|^<>=?:,")
+
+
+def _is_wrapped_in_parens(text: str) -> bool:
+    if len(text) < 2 or text[0] != "(" or text[-1] != ")":
+        return False
+    depth = 0
+    for idx, ch in enumerate(text):
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0 and idx < len(text) - 1:
+                return False
+    return depth == 0
+
+
+def needs_not_parens(node: tuple, rendered: str) -> bool:
+    """Return True if negating `node` with `!` requires parentheses for precedence."""
+    if not isinstance(node, tuple) or not node:
+        return False
+    tag = node[0]
+    if tag in ("and", "or", "in", "cmp", "predicate"):
+        return True
+    if tag in ("add", "sub"):
+        return False  # render_tree already wraps add/sub in parentheses
+    if tag == "opaque":
+        stripped = rendered.strip()
+        if _is_wrapped_in_parens(stripped):
+            return False
+        return any(ch in _NOT_OP_CHARS for ch in stripped)
+    return False
+
+
 def shared_attribute_marks(*trees: tuple) -> dict[str, str]:
     """Return `.attr` keys that make `render_tree` keep the object in front of `attr`."""
     marks: dict[str, str] = {}
@@ -797,17 +843,25 @@ def shared_attribute_marks(*trees: tuple) -> dict[str, str]:
     return marks
 
 
-def render_tree(node: tuple, *, human: bool = False, names: Mapping[str, str] | None = None) -> str:
+def render_tree(
+    node: tuple,
+    *,
+    human: bool = False,
+    names: Mapping[str, str] | None = None,
+    num_formats: Mapping[int, str] | None = None,
+) -> str:
     """Render a normalized tuple tree into a deterministic string."""
+    if isinstance(node, str):
+        return str(names.get(node, node) if names else node)
     tag = node[0]
     if tag == "var":
         return str(names.get(node[1], node[1]) if names else node[1])
     if tag == "sym":
         return str(node[1])
     if tag == "keyword":
-        return f"{node[1]}={render_tree(node[2], human=human, names=names)}"
+        return f"{node[1]}={render_tree(node[2], human=human, names=names, num_formats=num_formats)}"
     if tag == "null_test":
-        operand = render_tree(node[2], human=human, names=names)
+        operand = render_tree(node[2], human=human, names=names, num_formats=num_formats)
         operator = {"identity": "is", "nullish": "==", "strict": "==="}[node[1]]
         return f"({operand} {operator} {'None' if node[1] == 'identity' else 'null'})"
     if tag == "opaque":
@@ -815,14 +869,18 @@ def render_tree(node: tuple, *, human: bool = False, names: Mapping[str, str] | 
     if tag == "destructured":
         if human:
             prop = str(node[1]).split("=", 1)[0].rsplit(".", 1)[-1]
-            return prop or render_tree(node[2], human=True, names=names)
-        return f"destructured({node[1]}, {render_tree(node[2], human=human, names=names)})"
+            return prop or render_tree(node[2], human=True, names=names, num_formats=num_formats)
+        return f"destructured({node[1]}, {render_tree(node[2], human=human, names=names, num_formats=num_formats)})"
     if tag == "predicate" and len(node) == 4 and human:
-        return f"{render_tree(node[2], human=True, names=names)} {node[1]} {render_tree(node[3], human=True, names=names)}"
+        lhs = render_tree(node[2], human=True, names=names, num_formats=num_formats)
+        rhs = render_tree(node[3], human=True, names=names, num_formats=num_formats)
+        return f"{lhs} {node[1]} {rhs}"
     if tag in ("subscript", "optional_subscript") and len(node) == 3 and human:
-        return f"{render_tree(node[1], human=True, names=names)}[{render_tree(node[2], human=True, names=names)}]"
+        obj = render_tree(node[1], human=True, names=names, num_formats=num_formats)
+        idx = render_tree(node[2], human=True, names=names, num_formats=num_formats)
+        return f"{obj}[{idx}]"
     if tag == "attr":
-        base = render_tree(node[1], human=human, names=names)
+        base = render_tree(node[1], human=human, names=names, num_formats=num_formats)
         if human and _is_var(node[1]) and str(node[1][1]).startswith("$") and f".{node[2]}" not in (names or ()):
             return str(node[2])
         return f"{base}.{node[2]}"
@@ -836,33 +894,41 @@ def render_tree(node: tuple, *, human: bool = False, names: Mapping[str, str] | 
             return "true" if val else "false"
         if vtype == "str":
             return repr(val)
+        if human and num_formats and vtype == "int" and val in num_formats:
+            return num_formats[val]
         return str(val)
     if tag == "not":
-        inner = render_tree(node[1], human=human, names=names)
-        if node[1][0] in ("and", "or", "in"):
+        inner = render_tree(node[1], human=human, names=names, num_formats=num_formats)
+        if needs_not_parens(node[1], inner):
             return f"!({inner})"
         return f"!{inner}"
     if tag in ("and", "or"):
         sep = " && " if tag == "and" else " || "
         parts: list[str] = []
         for child in node[1:]:
-            s = render_tree(child, human=human, names=names)
+            s = render_tree(child, human=human, names=names, num_formats=num_formats)
             if child[0] in ("and", "or") and child[0] != tag:
                 s = f"({s})"
             parts.append(s)
         return sep.join(parts)
     if tag == "cmp":
-        return f"{render_tree(node[2], human=human, names=names)} {node[1]} {render_tree(node[3], human=human, names=names)}"
+        lhs = render_tree(node[2], human=human, names=names, num_formats=num_formats)
+        rhs = render_tree(node[3], human=human, names=names, num_formats=num_formats)
+        return f"{lhs} {node[1]} {rhs}"
     if tag == "in":
-        return f"{render_tree(node[1], human=human, names=names)} in {render_tree(node[2], human=human, names=names)}"
+        lhs = render_tree(node[1], human=human, names=names, num_formats=num_formats)
+        rhs = render_tree(node[2], human=human, names=names, num_formats=num_formats)
+        return f"{lhs} in {rhs}"
     if tag in ("add", "sub"):
         sym = "+" if tag == "add" else "-"
-        return f"({render_tree(node[1], human=human, names=names)} {sym} {render_tree(node[2], human=human, names=names)})"
+        lhs = render_tree(node[1], human=human, names=names, num_formats=num_formats)
+        rhs = render_tree(node[2], human=human, names=names, num_formats=num_formats)
+        return f"({lhs} {sym} {rhs})"
     if tag in ("call", "optional_call"):
-        fn = node[1] if isinstance(node[1], str) else render_tree(node[1], human=human, names=names)
-        args = ", ".join(render_tree(a, human=human, names=names) for a in node[2:])
+        fn = node[1] if isinstance(node[1], str) else render_tree(node[1], human=human, names=names, num_formats=num_formats)
+        args = ", ".join(render_tree(a, human=human, names=names, num_formats=num_formats) for a in node[2:])
         return f"{fn}({args})" if (human or tag == "call") else f"optional_call({fn}, {args})"
-    return f"{tag}({', '.join(str(c) if not isinstance(c, tuple) else render_tree(c, human=human, names=names) for c in node[1:])})"
+    return f"{tag}({', '.join(str(c) if not isinstance(c, tuple) else render_tree(c, human=human, names=names, num_formats=num_formats) for c in node[1:])})"
 
 
 def _collect_vars(node: tuple, out: set[str]) -> None:
