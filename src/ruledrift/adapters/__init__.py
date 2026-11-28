@@ -1,7 +1,7 @@
 from ..model import Fragment
-from . import python
+from . import javascript, python
 
-ADAPTERS = {"python": python.extract}
+ADAPTERS = {"python": python.extract, "javascript": javascript.extract}
 
 
 def extract(language: str, file: str, tree, source: bytes) -> list[Fragment]:
