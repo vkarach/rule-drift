@@ -107,7 +107,7 @@ def finding(name: str, file: str) -> Finding:
 
 
 def check(monkeypatch, project: Path, out: Path, found: list[Finding], *extra: str) -> int:
-    monkeypatch.setattr(detect, "detect", lambda fragments, min_terms: found)
+    monkeypatch.setattr(detect, "detect", lambda fragments, min_terms, **_: found)
     return main(["check", str(project), "--out", str(out), "--base", "HEAD", *extra])
 
 
