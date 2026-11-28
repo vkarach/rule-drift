@@ -10,12 +10,15 @@ from ._syntax import boolean_operands, guard_group, if_context, syntax_tokens
 from ._syntax import source_text as _text
 from ._syntax import unwrap_parentheses as _unwrap
 from ._syntax import walk as _walk
+from ._values import Values
 
 _CONDITIONS = {
     "attribute", "boolean_operator", "call", "comparison_operator", "identifier", "not_operator",
 }
 _LITERALS = {"false", "float", "integer", "none", "string", "true"}
 _COMPARISON_OPERATORS = {"==", "!=", "<", "<=", ">", ">="}
+_FOLDABLE = _CONDITIONS | _LITERALS | {"subscript", "unary_operator"}
+_QUANTIFIERS = {"all": "and", "any": "or"}
 _SCOPES = frozenset({
     "class_definition", "dictionary_comprehension", "function_definition",
     "generator_expression", "lambda", "list_comprehension", "set_comprehension",
@@ -35,6 +38,7 @@ def extract(file: str, tree: Tree, source: bytes, notes: list[str] | None = None
     fragments: list[Fragment] = []
     locals_by_scope: dict[Node, set[str]] = {}
     grouped_guards: set[Node] = set()
+    values = Values(tree.root_node, source)
 
     def note(node: Node, reason: str) -> None:
         if notes is not None:
@@ -78,7 +82,7 @@ def extract(file: str, tree: Tree, source: bytes, notes: list[str] | None = None
             context = [*context, *((_return_value(c), True) for c in filters[:-1])]
             predicates = [([_return_value(node)], "accept", "filter")]
         else:
-            predicates = _value_predicates(node, source, local_names, note)
+            predicates = _value_predicates(node, source, local_names, values, note)
             if predicates and node.type == "return_statement":
                 # Contiguous terminating guards establish a straight-line path to this return.
                 preceding = []
@@ -104,9 +108,9 @@ def extract(file: str, tree: Tree, source: bytes, notes: list[str] | None = None
                 definition = _adjacent_definition(node, expressions[0], source)
                 if definition is not None and _accept_condition(definition):
                     expressions = [definition]
-                elif _text(expressions[0], source) in local_names:
+                elif _text(expressions[0], source) in local_names and values.local(expressions[0]) is None:
                     note(node, "branch variable treated symbolically")
-            fragments.append(_fragment(file, source, symbol, local_names, context, expressions,
+            fragments.append(_fragment(file, source, symbol, local_names, values, context, expressions,
                                        form, decision, node.start_point.row + 1))
     return fragments
 
@@ -162,7 +166,9 @@ def _branch_predicates(node: Node, source: bytes, grouped_guards: set[Node], not
     return []
 
 
-def _value_predicates(node: Node, source: bytes, local_names: set[str], note: _Note) -> list[_Predicate]:
+def _value_predicates(
+    node: Node, source: bytes, local_names: set[str], values: Values, note: _Note,
+) -> list[_Predicate]:
     value = node.child_by_field_name("body") if node.type == "lambda" else _return_value(node)
     if value is None:
         return []
@@ -172,7 +178,11 @@ def _value_predicates(node: Node, source: bytes, local_names: set[str], note: _N
         if assigned is not None:
             value, inner = assigned, _unwrap(assigned)
         elif _text(inner, source) in local_names:
-            note(node, "unresolved return value")
+            resolved = values.local(inner)
+            if resolved is not None:
+                value, inner = resolved, _unwrap(resolved)
+            else:
+                note(node, "unresolved return value")
     if inner.type == "dictionary":
         predicates = []
         for pair in inner.named_children:
@@ -218,15 +228,15 @@ def _adjacent_definition(statement: Node, name: Node, source: bytes) -> Node | N
 
 
 def _fragment(
-    file: str, source: bytes, symbol: str, local_names: set[str], context: list[tuple[Node, bool]],
-    expressions: Sequence[Node], form: _Form, decision: str, use_line: int,
+    file: str, source: bytes, symbol: str, local_names: set[str], values: Values,
+    context: list[tuple[Node, bool]], expressions: Sequence[Node], form: _Form, decision: str, use_line: int,
 ) -> Fragment:
     bindings: dict[str, str] = {}
     outer = []
     for predicate, positive in context:
-        term = _condition_tree(predicate, source, local_names, bindings)
+        term = _condition_tree(predicate, source, local_names, bindings, values)
         outer.append(term if positive else ("not", term))
-    terms = [_condition_tree(expr, source, local_names, bindings) for expr in expressions]
+    terms = [_condition_tree(expr, source, local_names, bindings, values) for expr in expressions]
     condition = terms[0] if len(terms) == 1 else ("or", *terms)
     if outer:
         if form == "reject" and decision in {"else action", "conditional choice"}:
@@ -352,19 +362,35 @@ def _bound_names(target: Node | None, source: bytes) -> Iterator[str]:
 
 
 def _condition_tree(
-    node: Node, source: bytes, local_names: set[str], bindings: dict[str, str],
+    node: Node, source: bytes, local_names: set[str], bindings: dict[str, str], values: Values,
 ) -> tuple | str:
     def term(child: Node) -> tuple | str:
-        return _condition_tree(child, source, local_names, bindings)
+        return _condition_tree(child, source, local_names, bindings, values)
+
+    def base(child: Node) -> tuple | str:
+        # an object being read from stays a name, only values are substituted
+        inner = _unwrap(child)
+        if inner.type == "identifier" and (name := _text(inner, source)) in local_names:
+            return bindings.setdefault(name, f"${len(bindings)}")
+        return term(child)
 
     node = _unwrap(node)
     if node.type == "identifier":
         name = _text(node, source)
         if name in local_names:
+            value = values.local(node)
+            if value is not None and _unwrap(value).type in _FOLDABLE:
+                return term(value)
             return bindings.setdefault(name, f"${len(bindings)}")
-        return ("global", name)
+        constant = values.constant(name)
+        return _literal(constant, source) if constant is not None else ("global", name)
     if node.type == "attribute":
-        return ("attr", term(node.child_by_field_name("object")), _text(node.child_by_field_name("attribute"), source))
+        return ("attr", base(node.child_by_field_name("object")), _text(node.child_by_field_name("attribute"), source))
+    if node.type == "subscript":
+        indexes = node.children_by_field_name("subscript")
+        key = _string_value(indexes[0], source) if len(indexes) == 1 and indexes[0].type == "string" else None
+        if key is not None:
+            return ("attr", base(node.child_by_field_name("value")), key)
     if node.type == "boolean_operator":
         operator = node.child_by_field_name("operator").type
         return (operator, *(term(child) for child in boolean_operands(node, operator)))
@@ -380,8 +406,22 @@ def _condition_tree(
         return comparisons[0] if len(comparisons) == 1 else ("and", *comparisons)
     if node.type == "call":
         callee = node.child_by_field_name("function")
-        function = _text(callee, source) if callee.type == "identifier" else term(callee)
         arguments = node.child_by_field_name("arguments")
+        argument = _only_argument(arguments)
+        if argument is not None and callee.type == "identifier" and _text(callee, source) not in local_names:
+            builtin = _text(callee, source)
+            if builtin == "bool":
+                return term(argument)
+            if builtin in _QUANTIFIERS and argument.type in {"list", "tuple"}:
+                items = [child for child in argument.named_children if not child.is_extra]
+                if items and all(item.type != "list_splat" for item in items):
+                    terms = [term(item) for item in items]
+                    return terms[0] if len(terms) == 1 else (_QUANTIFIERS[builtin], *terms)
+        if argument is not None and argument.type == "string" and callee.type == "attribute":
+            key = _string_value(argument, source)
+            if key is not None and _text(callee.child_by_field_name("attribute"), source) == "get":
+                return ("attr", base(callee.child_by_field_name("object")), key)
+        function = _text(callee, source) if callee.type == "identifier" else term(callee)
         if arguments.type == "argument_list":
             return ("call", function, *(term(child) for child in arguments.named_children if not child.is_extra))
         return ("call", function, term(arguments))
@@ -392,6 +432,13 @@ def _condition_tree(
         return _literal(node, source)
     # Keep unsupported terms intact so a supported surrounding condition still reaches the detector.
     return ("expr", _text(node, source))
+
+
+def _only_argument(arguments: Node) -> Node | None:
+    if arguments.type != "argument_list":
+        return None
+    children = [child for child in arguments.named_children if not child.is_extra]
+    return children[0] if len(children) == 1 else None
 
 
 def _comparison(operator: str, left: tuple | str, right: tuple | str) -> tuple:
