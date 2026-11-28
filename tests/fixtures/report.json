@@ -9,9 +9,117 @@
       "ignored": false,
       "introduced_by_patch": false,
       "locations": [
-        {"end_line": 4, "file": "dispatch.py", "start_line": 4},
-        {"end_line": 5, "file": "dispatch.py", "start_line": 5},
-        {"end_line": 6, "file": "dispatch.py", "start_line": 6}
+        {
+          "bindings": [
+            [
+              "$0",
+              "o"
+            ]
+          ],
+          "form": "accept",
+          "language": "python",
+          "loc": {
+            "end_line": 4,
+            "file": "dispatch.py",
+            "start_line": 4
+          },
+          "span": [
+            0,
+            0
+          ],
+          "symbol": "portal",
+          "text": "o.ready and not o.hold",
+          "tree": [
+            "and",
+            [
+              "attr",
+              "$0",
+              "ready"
+            ],
+            [
+              "not",
+              [
+                "attr",
+                "$0",
+                "hold"
+              ]
+            ]
+          ]
+        },
+        {
+          "bindings": [
+            [
+              "$0",
+              "o"
+            ]
+          ],
+          "form": "accept",
+          "language": "python",
+          "loc": {
+            "end_line": 5,
+            "file": "dispatch.py",
+            "start_line": 5
+          },
+          "span": [
+            0,
+            0
+          ],
+          "symbol": "api",
+          "text": "o.ready and not o.hold",
+          "tree": [
+            "and",
+            [
+              "attr",
+              "$0",
+              "ready"
+            ],
+            [
+              "not",
+              [
+                "attr",
+                "$0",
+                "hold"
+              ]
+            ]
+          ]
+        },
+        {
+          "bindings": [
+            [
+              "$0",
+              "o"
+            ]
+          ],
+          "form": "accept",
+          "language": "python",
+          "loc": {
+            "end_line": 6,
+            "file": "dispatch.py",
+            "start_line": 6
+          },
+          "span": [
+            0,
+            0
+          ],
+          "symbol": "batch",
+          "text": "o.ready and not o.hold",
+          "tree": [
+            "and",
+            [
+              "attr",
+              "$0",
+              "ready"
+            ],
+            [
+              "not",
+              [
+                "attr",
+                "$0",
+                "hold"
+              ]
+            ]
+          ]
+        }
       ],
       "risk": "MEDIUM",
       "rule": "RD001"

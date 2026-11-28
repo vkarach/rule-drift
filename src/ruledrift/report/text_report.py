@@ -4,7 +4,7 @@ from ..model import Report
 def to_text(report: Report) -> str:
     lines = [f"RISK {report.risk}  ({len(report.findings)} findings)"]
     for f in report.findings:
-        where = ", ".join(f"{loc.file}:{loc.start_line}" for loc in f.locations)
+        where = ", ".join(f"{c.loc.file}:{c.loc.start_line}" for c in f.locations)
         lines.append(f"  {f.rule} {f.risk}  {where}")
     for file in report.skipped:
         lines.append(f"  syntax error, partially parsed: {file}")

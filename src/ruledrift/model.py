@@ -30,7 +30,7 @@ class Finding:
     id: str  # hash of the sorted set of normalized forms in the group
     rule: str  # RD001 | RD002 | RD003
     risk: Risk
-    locations: tuple[Location, ...]
+    locations: tuple[Fragment, ...]
     difference: tuple[str, ...] = ()
     edits_required: int = 0
     hint: str = ""
