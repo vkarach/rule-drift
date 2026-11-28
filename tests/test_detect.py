@@ -63,7 +63,7 @@ def test_case2_patch_b_fixture_three_copies_medium_rd001_and_report_compat():
 
     # End-to-end compatibility with Dev D's text_report and json_report!
     rep = Report("0.1.0", "0" * 64, "1" * 64, risk.overall(findings), findings)
-    assert "dispatch.py:4, dispatch.py:5, dispatch.py:6" in to_text(rep)
+    assert all(loc in to_text(rep) for loc in ("dispatch.py:4", "dispatch.py:5", "dispatch.py:6"))  # every copy, one per line
     assert '"rule": "RD001"' in to_json(rep)
 
 

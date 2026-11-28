@@ -1,6 +1,7 @@
 """Console output. The first line is the verdict, the only colored text."""
 import os
 import sys
+import textwrap
 
 from ..model import RISK_ORDER, Finding, Report
 from ..rules import RULES
@@ -37,14 +38,32 @@ def _title(finding: Finding) -> str:
     return RULES.get(finding.rule, finding.rule)
 
 
-def _problem(n: int, finding: Finding) -> list[str]:
+_WIDTH = 100  # fixed, so the output does not depend on the terminal
+_INDENT = 14  # "   " + label column
+
+
+def _row(label: str, value: str, color: bool) -> list[str]:
+    """`label  value`, the value wrapped under itself."""
+    parts = textwrap.wrap(value, _WIDTH - _INDENT, break_long_words=False, break_on_hyphens=False) or [""]
+    head = "   " + _paint(label.ljust(_INDENT - 3), "dim", color) if label else " " * _INDENT
+    return [head + parts[0]] + [" " * _INDENT + part for part in parts[1:]]
+
+
+def _problem(n: int, finding: Finding, color: bool = False) -> list[str]:
     lines = [f"{n}. {_title(finding)}  [{finding.rule} · {finding.risk}]"]
     if finding.locations:
-        lines.append(f"   {finding.locations[0].text}")
-    lines.append(f"   {_where(finding)}")
-    lines += [f"   {d}" for d in finding.difference]
+        lines += _row("condition", " ".join(finding.locations[0].text.split()), color)
+    width = max((len(f"{c.loc.file}:{c.loc.start_line}") for c in finding.locations), default=0) + 3
+    for i, c in enumerate(finding.locations):
+        where = f"{c.loc.file}:{c.loc.start_line}"
+        lines += _row("copies" if i == 0 else "", (where.ljust(width) + c.symbol).rstrip(), color)
+    why = [d for d in finding.difference if not d.startswith("witness: ")]
+    examples = [d.removeprefix("witness: ") for d in finding.difference if d.startswith("witness: ")]
+    for label, values in (("why", why), ("example", examples)):
+        for i, value in enumerate(values):
+            lines += _row(label if i == 0 else "", value, color)
     if finding.hint:
-        lines.append(f"   Fix: {finding.hint}")
+        lines += _row("fix", finding.hint, color)
     return lines
 
 
@@ -78,7 +97,7 @@ def to_text(report: Report, fail_on: str = "MEDIUM", color: bool = False) -> str
 
     lines = [verdict_line]
     for n, finding in enumerate(judged, 1):
-        lines += [""] + _problem(n, finding)
+        lines += [""] + _problem(n, finding, color)
     if older:
         lines += ["", _paint(f"older findings, not part of the verdict: {len(older)}", "dim", color)]
         for f in older:

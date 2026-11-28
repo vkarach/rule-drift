@@ -37,8 +37,8 @@ def test_every_problem_names_rule_risk_place_and_fix():
     assert "1. Copied conditions no longer match  [RD002 · HIGH]" in out
     assert "missing term: o.label (present in 2 of 3 copies)" in out
     assert "2. Same condition copied in 3 places  [RD001 · MEDIUM]" in out
-    assert "dispatch.py:4, dispatch.py:5, dispatch.py:6" in out
-    assert "Fix: Extract the rule into one function" in out
+    assert all(loc in out for loc in ("dispatch.py:4", "dispatch.py:5", "dispatch.py:6"))  # every copy, one per line
+    assert "fix        Extract the rule into one function" in out
 
 
 def test_older_and_ignored_findings_are_listed_apart_from_the_verdict():
