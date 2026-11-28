@@ -375,10 +375,10 @@ def _object_properties(node: Node, path: str, source: bytes) -> Iterator[tuple[s
 
 def _condition_tree(
     node: Node, source: bytes, local_names: dict[str, Node], bindings: dict[tuple[str, Node], str],
-    properties: dict[str, str],
+    properties: dict[str, str], folded: frozenset[str] = frozenset(),
 ) -> tuple | str:
-    def term(child: Node) -> tuple | str:
-        return _condition_tree(child, source, local_names, bindings, properties)
+    def term(child: Node, folded: frozenset[str] = folded) -> tuple | str:
+        return _condition_tree(child, source, local_names, bindings, properties, folded)
 
     def chain_base(child: Node) -> tuple | str:
         inner = _unwrap(child)
@@ -391,6 +391,15 @@ def _condition_tree(
     node = _unwrap(node)
     if node.type == "identifier":
         name = _text(node, source)
+        if name in local_names and name not in folded:
+            # `const ok = a && b; if (!ok)` and `const { a } = o` compare as the expressions they stand for.
+            const = _const_value(name, local_names[name], node, source)
+            if const is not None:
+                value, keys = const
+                tree = term(value, folded | {name})
+                for key in keys:
+                    tree = ("attr", tree, key)
+                return tree
         if name in local_names:
             placeholder = bindings.setdefault((name, local_names[name]), f"${len(bindings)}")
             return ("destructured", properties[name], placeholder) if name in properties else placeholder
@@ -446,6 +455,30 @@ def _condition_tree(
     if node.type == "string" and (value := _static_string(node, source)) is not None:
         return ("lit", "str", value)
     return ("expr", _text(node, source))
+
+
+def _const_value(name: str, scope: Node, use: Node, source: bytes) -> tuple[Node, tuple[str, ...]] | None:
+    """The expression a `const` declared earlier in `scope` binds to `name`, with property keys for destructuring."""
+    if scope.type != "statement_block":
+        return None
+    for statement in scope.named_children:
+        if statement.start_byte >= use.start_byte:
+            return None
+        if statement.type != "lexical_declaration" or _text(statement, source).split(None, 1)[0] != "const":
+            continue
+        for declarator in statement.named_children:
+            if declarator.type != "variable_declarator":
+                continue
+            target, value = declarator.child_by_field_name("name"), declarator.child_by_field_name("value")
+            if target is None or value is None:
+                continue
+            if target.type == "identifier" and _text(target, source) == name:
+                return value, ()
+            if target.type == "object_pattern":
+                for bound, path in _object_properties(target, "", source):
+                    if bound == name and "=" not in path and "[" not in path:
+                        return value, tuple(path.split(".")[1:])
+    return None
 
 
 def _is_optional_chain(node: Node) -> bool:

@@ -100,7 +100,7 @@ def test_local_shadowing_does_not_inherit_the_parameter_property():
     """)
 
     assert unshadowed.tree[1] == ("destructured", "parameter[0].ready", "$0")
-    assert shadowed.tree[1] == "$0"
+    assert shadowed.tree[1] == ("attr", "$0", "available")  # the local const, not the parameter
 
 
 def test_destructuring_defaults_keep_property_and_value():
@@ -137,7 +137,7 @@ def test_enclosing_guard_resolves_each_shadowed_js_name_at_its_source():
         const direct = o => !(o.enabled && o.hold);
     """)
 
-    assert guarded.tree == ("and", ("attr", "$0", "enabled"), ("attr", "$1", "hold"))
+    assert guarded.tree == ("and", ("attr", "$0", "enabled"), ("attr", ("call", "other"), "hold"))
     assert not any(finding.rule == "RD001" for finding in detect([guarded, direct]))
 
 
