@@ -104,6 +104,12 @@ def _canonicalize_raw(node: Any) -> tuple:
     if tag in ("and", "or"):
         return (tag, *(_canonicalize_raw(child) for child in node[1:]))
 
+    if tag in ("ite", "if", "ternary") and len(node) == 4:
+        cond = _canonicalize_raw(node[1])
+        then_e = _canonicalize_raw(node[2])
+        else_e = _canonicalize_raw(node[3])
+        return ("or", ("and", cond, then_e), ("and", ("not", cond), else_e))
+
     if tag in ("cmp", "compare") and len(node) == 4:
         return ("cmp", str(node[1]), _canonicalize_raw(node[2]), _canonicalize_raw(node[3]))
 

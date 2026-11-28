@@ -1,9 +1,12 @@
 """Duplicate and drift detection over normalized Fragments (Stage 1 A2, Stage 2 A3/A4, Stage 3 A6).
 
-- RD001 (risk from risk.for_rule): identical canonical rule defined in 2+ places.
-- RD002 (risk from risk.for_rule): drifted copies sharing 2+ terms (extra/missing term)
-  OR 2+ term copies differing in one comparison on the same operand (with directional
-  deterministic counterexample witness).
+- RD001 (risk from risk.for_rule): semantically identical rule defined in 2+ places
+  (proven via canonical normalization + exact bit-vector truth-table & theory-cell prover).
+- RD002 (risk from risk.for_rule): drifted copies detected via:
+  1. Missing/extra conjunctive term when sharing 2+ terms (A3)
+  2. Differing comparison on the same operand (A4)
+  3. Exact semantic logic drift on nested/ternary/if-elif-else rules (e.g. a branch
+     forgetting a guard) with concrete synthesized counterexample witnesses.
 
 Note: RD003 (patch adds a copy of an existing rule) is assigned by `pipeline.py`
 when comparing against `--base`.
@@ -19,6 +22,7 @@ from . import risk as risk_mod
 from .hints import build_hint
 from .model import RISK_ORDER, Finding, Fragment
 from .normalize import count_terms, normalize, render_tree
+from .prover import SemanticFingerprint, semantic_compare, semantic_fingerprint
 
 
 @dataclass(frozen=True)
@@ -26,13 +30,17 @@ class _NormItem:
     fragment: Fragment
     norm_tree: tuple
     canonical: str
+    sem_key: str
+    sem_fp: SemanticFingerprint | None
 
 
 @dataclass(frozen=True)
 class _EquivClass:
+    group_key: str
     canonical: str
     tree: tuple
     terms: frozenset[tuple]
+    sem_fp: SemanticFingerprint | None
     members: tuple[_NormItem, ...]
 
 
@@ -127,13 +135,14 @@ def _numeric_counterexample(c1: tuple, c2: tuple) -> str | None:
 
 
 def _pair_drift(
-    t1: frozenset[tuple],
-    t2: frozenset[tuple],
+    c1: _EquivClass,
+    c2: _EquivClass,
     *,
     min_shared_terms: int = 2,
     max_extra_terms: int = 1,
 ) -> tuple[str, str] | None:
-    """Return (kind, description) if term sets t1 and t2 represent drifted copies."""
+    """Return (kind, description) if equivalence classes c1 and c2 represent drifted copies."""
+    t1, t2 = c1.terms, c2.terms
     shared = t1 & t2
     only1 = t1 - t2
     only2 = t2 - t1
@@ -160,18 +169,33 @@ def _pair_drift(
             and (e1[1] != e2[1] or e1[3] != e2[3])
         ):
             s1, s2 = sorted((render_tree(e1, human=True), render_tree(e2, human=True)))
-            ordered_e1, ordered_e2 = (e1, e2) if render_tree(e1, human=True) <= render_tree(e2, human=True) else (e2, e1)
+            ordered_e1, ordered_e2 = (
+                (e1, e2) if render_tree(e1, human=True) <= render_tree(e2, human=True) else (e2, e1)
+            )
             witness = _numeric_counterexample(ordered_e1, ordered_e2)
             if witness is not None:
                 return ("comparison", f"comparison differs: {s1} vs {s2} (e.g. {witness})")
             return ("comparison", f"comparison differs: {s1} vs {s2}")
 
+    # Semantic Prover Drift: catches subtle branch/ternary drift on rules sharing >= 3
+    # essential atoms where one implies the other or semantic Jaccard >= 0.50
+    # (Case 5 `ready && !hold` vs `ready && hold` has Jaccard = 0.0 and only 2 atoms -> never matched).
+    if c1.sem_fp is not None and c2.sem_fp is not None:
+        ess1 = c1.sem_fp.essential_atoms
+        ess2 = c2.sem_fp.essential_atoms
+        if len(ess1 & ess2) >= 3 and len(ess1 ^ ess2) <= 1:
+            diff = semantic_compare(c1.tree, c2.tree)
+            if diff is not None and not diff.equivalent and diff.jaccard >= 0.50:
+                if diff.counterexample is not None:
+                    return ("semantic", f"semantic logic drift: {diff.counterexample}")
+                return ("semantic", f"semantic logic drift (overlap {diff.jaccard:.0%})")
+
     return None
 
 
-def _stable_finding_id(canonicals: Iterable[str]) -> str:
+def _stable_finding_id(group_keys: Iterable[str]) -> str:
     """Stable hash of the sorted set of canonical normalized forms in the group."""
-    payload = "\n".join(sorted(set(canonicals))).encode("utf-8")
+    payload = "\n".join(sorted(set(group_keys))).encode("utf-8")
     return hashlib.sha256(payload).hexdigest()[:12]
 
 
@@ -188,31 +212,42 @@ def detect(
         norm_tree = normalize(frag)
         if not norm_tree or count_terms(norm_tree) < min_terms:
             continue
+        canonical = render_tree(norm_tree)
+        sem_fp = semantic_fingerprint(norm_tree)
+        # Skip vacuous tautologies/contradictions (0 essential atoms)
+        if sem_fp is not None and len(sem_fp.essential_atoms) == 0:
+            continue
+        sem_key = sem_fp.key() if sem_fp is not None else canonical
         eligible.append(
             _NormItem(
                 fragment=frag,
                 norm_tree=norm_tree,
-                canonical=render_tree(norm_tree),
+                canonical=canonical,
+                sem_key=sem_key,
+                sem_fp=sem_fp,
             )
         )
 
     if not eligible:
         return []
 
-    # 2. Group identical canonical expressions
-    by_canonical: dict[str, list[_NormItem]] = {}
+    # 2. Group semantically identical expressions (O(1) by canonical semantic fingerprint!)
+    by_key: dict[str, list[_NormItem]] = {}
     for item in eligible:
-        by_canonical.setdefault(item.canonical, []).append(item)
+        by_key.setdefault(item.sem_key, []).append(item)
 
     classes: list[_EquivClass] = []
-    for canonical in sorted(by_canonical):
-        members = tuple(sorted(by_canonical[canonical], key=lambda m: _frag_sort_key(m.fragment)))
-        tree = members[0].norm_tree
+    for gkey in sorted(by_key):
+        members = tuple(sorted(by_key[gkey], key=lambda m: _frag_sort_key(m.fragment)))
+        # Pick the shortest canonical tree as clean representative (e.g. flat over expanded)
+        rep = min(members, key=lambda m: (len(m.canonical), m.canonical))
         classes.append(
             _EquivClass(
-                canonical=canonical,
-                tree=tree,
-                terms=_conjunctive_terms(tree),
+                group_key=gkey,
+                canonical=rep.canonical,
+                tree=rep.norm_tree,
+                terms=_conjunctive_terms(rep.norm_tree),
+                sem_fp=rep.sem_fp,
                 members=members,
             )
         )
@@ -220,12 +255,14 @@ def detect(
     # 3. Connect drifted equivalence classes
     uf = _UnionFind(len(classes))
     edge_diffs: dict[tuple[int, int], str] = {}
+    edge_pairs: dict[tuple[int, int], tuple[tuple, tuple]] = {}
     for i in range(len(classes)):
         for j in range(i + 1, len(classes)):
-            drift = _pair_drift(classes[i].terms, classes[j].terms)
+            drift = _pair_drift(classes[i], classes[j])
             if drift is not None:
                 uf.union(i, j)
                 edge_diffs[(i, j)] = drift[1]
+                edge_pairs[(i, j)] = (classes[i].tree, classes[j].tree)
 
     components: dict[int, list[int]] = {}
     for idx in range(len(classes)):
@@ -235,10 +272,10 @@ def detect(
     findings: list[Finding] = []
     for comp_indices in components.values():
         comp_items: list[_NormItem] = []
-        canonicals: list[str] = []
+        group_keys: list[str] = []
         for idx in comp_indices:
             comp_items.extend(classes[idx].members)
-            canonicals.append(classes[idx].canonical)
+            group_keys.append(classes[idx].group_key)
 
         comp_items.sort(key=lambda m: _frag_sort_key(m.fragment))
         frags = [m.fragment for m in comp_items]
@@ -262,11 +299,6 @@ def detect(
         differences: list[str] = []
         if is_drift:
             comp_set = set(comp_indices)
-            raw_diffs = {
-                detail
-                for (i, j), detail in edge_diffs.items()
-                if i in comp_set and j in comp_set
-            }
             term_counts: dict[tuple, int] = {}
             total_copies = len(comp_items)
             for item in comp_items:
@@ -274,7 +306,9 @@ def detect(
                     term_counts[term] = term_counts.get(term, 0) + 1
 
             enriched: set[str] = set()
-            for diff in raw_diffs:
+            for (i, j), diff in sorted(edge_diffs.items()):
+                if not (i in comp_set and j in comp_set):
+                    continue
                 if diff.startswith("extra/missing term: "):
                     label = diff.removeprefix("extra/missing term: ")
                     matched_cnt = None
@@ -282,19 +316,25 @@ def detect(
                         if render_tree(term, human=True) == label:
                             matched_cnt = cnt
                             break
-                    if matched_cnt is not None and matched_cnt < total_copies:
-                        enriched.add(
-                            f"missing term: {label} (present in {matched_cnt} of {total_copies} copies)"
-                        )
+                    base_msg = (
+                        f"missing term: {label} (present in {matched_cnt} of {total_copies} copies)"
+                        if matched_cnt is not None and matched_cnt < total_copies
+                        else diff
+                    )
+                    # Attach concrete boolean/theory counterexample witness!
+                    t_a, t_b = edge_pairs[(i, j)]
+                    sem = semantic_compare(t_a, t_b)
+                    if sem is not None and sem.counterexample is not None:
+                        enriched.add(f"{base_msg} [witness: {sem.counterexample}]")
                     else:
-                        enriched.add(diff)
+                        enriched.add(base_msg)
                 else:
                     enriched.add(diff)
             differences = sorted(enriched)
 
         rule = "RD002" if is_drift else "RD001"
         finding_risk = risk_mod.for_rule(rule)
-        finding_id = _stable_finding_id(canonicals)
+        finding_id = _stable_finding_id(group_keys)
         ignored = finding_id in ignored_ids
         diff_tuple = tuple(differences)
         hint = build_hint(
