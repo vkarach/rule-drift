@@ -1,0 +1,198 @@
+from dataclasses import replace
+
+import pytest
+
+from ruledrift import detect as detect_mod
+from ruledrift.detect import detect
+from ruledrift.hints import build_hint
+from ruledrift.model import Fragment, Location
+from ruledrift.normalize import _rename_and_sort
+
+X = ("attr", ("var", "$0"), "x")
+Y = ("attr", ("var", "$0"), "y")
+Z = ("attr", ("var", "$0"), "z")
+READY = ("attr", ("var", "$0"), "ready")
+MANY = tuple(("attr", "$0", f"flag{i:02}") for i in range(24))
+
+
+def cmp(op, value, left=X):
+    kind = {int: "int", float: "float", str: "str"}[type(value)]
+    return ("cmp", op, left, ("lit", kind, value))
+
+
+def fragment(file, *terms, symbol="f"):
+    tree = ("and", *terms)
+    return Fragment("python", Location(file, 1, 1), (0, 1), symbol, "accept", tree, (("$0", "o"),), "")
+
+
+def attrs(*names):
+    return tuple(("attr", "$0", name) for name in names)
+
+
+@pytest.mark.parametrize(
+    "first, second, value",
+    [
+        ("!=", "==", "5"),
+        ("<", "<=", "5"),
+        (">", ">=", "5"),
+        ("<", "!=", "6"),
+        ("is", "==", "5"),
+    ],
+)
+def test_differing_operator_gets_a_number_that_separates_it(first, second, value):
+    witness = detect_mod._numeric_counterexample(cmp(first, 5), cmp(second, 5))
+
+    assert witness.startswith(f"x = {value}: satisfies ")
+
+
+def test_int_and_float_spelling_of_a_limit_have_no_witness():
+    drift = detect_mod._check_aligned_pair_drift(("and", READY, cmp("==", 1)), ("and", READY, cmp("==", 1.0)))
+
+    assert (drift[0], drift[2]) == ("comparison", None)
+
+
+def test_extra_term_is_found_in_the_first_copy_too():
+    drift = detect_mod._check_aligned_pair_drift(("and", X, Y, Z), ("and", X, Y))
+
+    assert drift == ("extra_term", "extra/missing term: z", None)
+
+
+@pytest.mark.parametrize(
+    "first, second",
+    [
+        (("cmp", "<", X, Y), ("cmp", "<", X, Z)),
+        (cmp("==", 1), ("null_test", "nullish", X)),
+        (("cmp", "==", X, ("lit", "null", None)), ("null_test", "strict", X)),
+    ],
+    ids=["other operand", "number against null", "same null check"],
+)
+def test_unrelated_term_change_is_not_a_comparison_drift(first, second):
+    drift = detect_mod._check_aligned_pair_drift(("and", READY, first), ("and", READY, second))
+
+    assert drift is None or drift[0] != "comparison"
+
+
+def test_loose_null_check_differs_from_strict_on_undefined():
+    strict = ("cmp", "==", X, ("lit", "null", None))
+    drift = detect_mod._check_aligned_pair_drift(("and", READY, strict), ("and", READY, ("null_test", "nullish", X)))
+
+    assert (drift[0], drift[2]) == ("comparison", "x=undefined")
+
+
+def test_pair_too_large_to_prove_is_not_reported():
+    assert detect_mod._check_aligned_pair_drift(("or", *MANY), ("or", *MANY[:-1])) is None
+
+
+def test_five_local_objects_are_compared_without_permutations():
+    tree = ("and", *(("attr", ("var", f"${i}"), "ok") for i in range(5)))
+    other = ("and", *tree[1:3])
+
+    assert detect_mod._iter_var_alignments(tree, other) == [(tree, other)]
+
+
+def test_union_keeps_the_smallest_index_as_root():
+    groups = detect_mod._UnionFind(3)
+    groups.union(2, 0)
+    groups.union(0, 2)
+
+    assert [groups.find(i) for i in range(3)] == [0, 1, 0]
+
+
+def test_separate_drift_groups_report_only_their_own_difference():
+    findings = detect(
+        [
+            fragment("a.py", *attrs("a", "b", "c")),
+            fragment("b.py", *attrs("a", "b")),
+            fragment("p.py", *attrs("p", "q", "r")),
+            fragment("q.py", *attrs("p", "q")),
+        ]
+    )
+
+    headlines = sorted(f.difference[0] for f in findings)
+    assert [h.split(" (")[0] for h in headlines] == ["missing term: c", "missing term: r"]
+
+
+def test_long_list_of_copies_without_a_term_is_shortened():
+    copies = [fragment("full.py", *attrs("a", "b", "c"))]
+    copies += [fragment(f"short{i}.py", *attrs("a", "b")) for i in range(4)]
+
+    (finding,) = detect(copies)
+
+    assert "absent in short0.py:1, short1.py:1, short2.py:1 +1 more; present in 1 of 5" in finding.difference[0]
+
+
+def test_drift_too_large_to_prove_has_no_witness():
+    (finding,) = detect([fragment("a.py", *MANY), fragment("b.py", *MANY[:-1])])
+
+    assert [d for d in finding.difference if d.startswith("witness:")] == []
+    assert finding.difference[0].startswith("missing term: flag23")
+
+
+def test_term_whose_name_every_copy_has_is_not_blamed_on_a_file():
+    both = (("attr", "$0", "a"), ("call", "ok", "$0"))
+    two_objects = (("$0", "o"), ("$1", "p"))
+    copies = [fragment("a.py", *both, ("call", "ok", "$1")), fragment("b.py", *both)]
+    (finding,) = detect([replace(copy, bindings=two_objects) for copy in copies])
+
+    assert finding.difference[0].startswith("extra/missing term: ok(")
+
+
+def test_drift_without_a_separating_value_has_no_witness():
+    shared = (
+        ("null_test", "strict", ("attr", "$0", "a")),
+        ("cmp", "<", ("attr", "$0", "y"), ("lit", "bool", True)),
+        ("cmp", "<", ("attr", "$1", "m"), ("lit", "int", 1)),
+    )
+    extra = ("cmp", "!=", ("attr", "$1", "m"), ("lit", "float", 1.0))
+    (finding,) = detect([fragment("a.py", *shared, extra), fragment("b.py", *shared)])
+
+    assert len(finding.difference) == 1
+
+
+@pytest.mark.xfail(strict=True, reason="thresholds are compared as floats, so large integers merge")
+@pytest.mark.parametrize("limit", [2**53, 10**20])
+def test_neighbouring_large_integers_are_drift(limit):
+    findings = detect([fragment("a.py", READY, cmp("==", limit)), fragment("b.py", READY, cmp("==", limit + 1))])
+
+    assert [f.rule for f in findings] == ["RD002"]
+
+
+@pytest.mark.xfail(strict=True, reason="internal placeholder leaks into the report")
+def test_difference_names_the_local_object_not_a_placeholder():
+    ready = ("attr", "$0", "ready")
+    (finding,) = detect([fragment("a.py", ready, X, ("call", "ok", "$0")), fragment("b.py", ready, X)])
+
+    assert "$0" not in finding.difference[0]
+
+
+def test_renaming_flips_a_comparison_to_keep_operand_order():
+    renamed = _rename_and_sort(("cmp", "<", ("var", "a"), ("var", "b")), {"a": "$1", "b": "$0"})
+
+    assert renamed == ("cmp", ">", ("var", "$0"), ("var", "$1"))
+
+
+def unnamed(count):
+    return [fragment(f"{chr(97 + i)}.py", *attrs("a", "b"), symbol="") for i in range(count)]
+
+
+def test_hint_shortens_a_long_list_of_copies():
+    assert "(a.py:1, b.py:1, c.py:1, +2 more)" in build_hint("RD001", unnamed(5), ())
+
+
+@pytest.mark.parametrize("headline", ["comparison differs: x > 1 vs x > 2", "diverges when: x"])
+def test_drift_hint_names_locations_when_copies_are_unnamed(headline):
+    assert "across a.py:1, b.py:1 and extract" in build_hint("RD002", unnamed(2), (headline,))
+
+
+def test_hint_aligns_a_term_missing_from_several_copies():
+    copies = [fragment("a.py", symbol="f"), fragment("b.py", symbol="g")]
+    headline = "missing term: ready (absent in a.py:1, b.py:1; present in 1 of 3 copies)"
+
+    assert build_hint("RD002", copies, (headline,)).startswith("Align 'ready' across f and g ")
+
+
+@pytest.mark.xfail(strict=True, reason="the term pattern stops at the first space")
+def test_hint_keeps_a_whole_comparison_term():
+    headline = "missing term: total > 5 (absent in b.py:1; present in 1 of 2 copies)"
+
+    assert build_hint("RD002", unnamed(2), (headline,)).startswith("Add missing 'total > 5' to b.py:1 ")
