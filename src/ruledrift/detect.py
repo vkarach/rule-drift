@@ -64,6 +64,7 @@ class _EquivClass:
     hex_formats: Mapping[int, str]
     terms: frozenset[tuple]
     sem_fp: SemanticFingerprint | None
+    operands: frozenset[tuple]
     members: tuple[_NormItem, ...]
 
 
@@ -118,6 +119,23 @@ def _conjunctive_terms(tree: tuple) -> frozenset[tuple]:
     if tree and tree[0] == "and":
         return frozenset(tree[1:])
     return frozenset((tree,))
+
+
+def _names_in(node: tuple) -> frozenset:
+    if node[0] == "var":
+        return frozenset()
+    # a mirrored comparison changes its operator, so the operator is not part of the name
+    found = {part for part in node[2 if node[0] == "cmp" else 1:] if not isinstance(part, tuple)}
+    return frozenset(found).union(*(_names_in(part) for part in node[1:] if isinstance(part, tuple)))
+
+
+def _operand_keys(tree: tuple) -> frozenset[tuple]:
+    # every drift kind needs a shared operand, whatever the variables are called
+    if tree[0] in ("and", "or", "not"):
+        return frozenset().union(*(_operand_keys(child) for child in tree[1:]))
+    sides = tree[2:] if tree[0] in ("cmp", "null_test") else (tree,)
+    operands = [side for side in sides if side[0] != "lit"] or [tree]
+    return frozenset((side[0], _names_in(side)) for side in operands)
 
 
 def _show(
@@ -380,9 +398,10 @@ def _check_aligned_pair_drift(
             or fp1.rel_pairs
             or fp2.rel_pairs
         )
-        if _disjoint_strings(fp1, fp2) or _disjoint_eq_numbers(a1, a2) or _disjoint_num_ranges(fp1, fp2):
-            return None
-        if (shared_ess >= 3 and sym_diff_ess <= 1) or (shared_ess >= 2 and sym_diff_ess == 0 and has_theory):
+        close = (shared_ess >= 3 and sym_diff_ess <= 1) or (shared_ess >= 2 and sym_diff_ess == 0 and has_theory)
+        if close and not (
+            _disjoint_strings(fp1, fp2) or _disjoint_eq_numbers(a1, a2) or _disjoint_num_ranges(fp1, fp2)
+        ):
             diff = semantic_compare(a1, a2, names=names, num_formats=num_formats)
             # Copies of one rule overlap both ways. Branches such as `if tag == "add": reject` and
             # `if tag == "sub": reject` overlap only when negated: they never reject the same input.
@@ -407,6 +426,8 @@ def _pair_drift(
     max_extra_terms: int = 1,
 ) -> tuple[str, str | tuple, str | None, tuple, tuple, dict[str, str], dict[int, str]] | None:
     """Return `(kind, detail, witness, aligned_t1, aligned_t2, names, num_formats)` if drifted."""
+    if c1.operands.isdisjoint(c2.operands):
+        return None
     marks = shared_attribute_marks(c1.tree, c2.tree)
     num_formats = {**c2.hex_formats, **c1.hex_formats}
     for a1, a2, rename1, rename2 in _iter_var_alignments(c1.tree, c2.tree):
@@ -531,6 +552,7 @@ def detect(
                 hex_formats=_extract_hex_formats([m.fragment for m in members]),
                 terms=_conjunctive_terms(rep.norm_tree),
                 sem_fp=rep.sem_fp,
+                operands=_operand_keys(rep.norm_tree),
                 members=members,
             )
         )

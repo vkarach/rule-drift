@@ -23,6 +23,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from decimal import Decimal, localcontext
 from fractions import Fraction
+from functools import lru_cache
 from itertools import product
 from math import floor, prod
 from typing import Mapping
@@ -442,6 +443,7 @@ def _slice_axis(grid: list[int], dims: list[int], axis: int, coords: list[int]) 
     ]
 
 
+@lru_cache(maxsize=1 << 16)
 def semantic_fingerprint(tree: tuple) -> SemanticFingerprint | None:
     """Compute a provably canonical semantic fingerprint for `tree`."""
     if not tree:
