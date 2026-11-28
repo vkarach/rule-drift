@@ -438,6 +438,17 @@ def _stable_finding_id(group_keys: Iterable[str]) -> str:
     return hashlib.sha256(payload).hexdigest()[:12]
 
 
+def _built_on_each_other(left: _EquivClass, right: _EquivClass) -> bool:
+    def covers(outer: Fragment, inner: Fragment) -> bool:
+        return outer.loc.start_line <= inner.loc.start_line and inner.loc.end_line <= outer.loc.end_line
+
+    return any(
+        a.symbol and (a.loc.file, a.symbol) == (b.loc.file, b.symbol) and (covers(a, b) or covers(b, a))
+        for a in (m.fragment for m in left.members)
+        for b in (m.fragment for m in right.members)
+    )
+
+
 def detect(
     fragments: Sequence[Fragment],
     min_terms: int = 2,
@@ -522,6 +533,8 @@ def detect(
             # Different branches of one function are not copies of one rule: they share the
             # enclosing if, and the author sees them side by side.
             if not shared_history and len(homes[i] | homes[j]) == 1 and next(iter(homes[i]))[1]:
+                continue
+            if not shared_history and _built_on_each_other(left, right):
                 continue
             # Distinct observed actions alone give no evidence of a shared operation.
             drift = _pair_drift(left, right)

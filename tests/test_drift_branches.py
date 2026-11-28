@@ -62,6 +62,21 @@ def test_branches_of_one_function_are_not_drift(tmp_path):
     assert "RD002" not in _rules(tmp_path, code)
 
 
+def test_guard_followed_by_a_delegating_return_is_a_duplicate_not_drift(tmp_path):
+    (tmp_path / "portal.py").write_text(
+        "def portal(c):\n    return c.status == 'active' and c.balance > 0 and c.tier != 'blocked'\n",
+        encoding="utf-8",
+    )
+    code = (
+        "from portal import portal\n"
+        "def charge(c):\n"
+        "    if c.status != 'active' or c.balance <= 0 or c.tier == 'blocked':\n"
+        "        return False\n"
+        "    return portal(c)\n"
+    )
+    assert _rules(tmp_path, code) == ["RD001"]
+
+
 def test_drift_across_functions_of_one_file_is_still_found(tmp_path):
     code = (
         "def portal(o):\n"
