@@ -1,5 +1,191 @@
 # RuleDrift
 
-Reproducible check for business rules duplicated and drifting apart in AI-generated patches.
+A deterministic quality gate for AI-generated code. It finds a condition — a business rule such as
+`o.ready && !o.hold` — written in more than one place, and copies of it that no longer match.
+That is the case where CI is green today and the next change ships a bug.
 
-Built at a 24-hour hackathon (Green CI Lies, 2026).
+Built at the DT IT Hackathon 2026, challenge "Green CI Lies".
+
+## The problem in one example
+
+Two patches from the challenge pass the same CI:
+
+```js
+// Patch A                              // Patch B
+const canDispatch = o =>                const checks = {
+  o.ready && !o.hold;                     portal: o => o.ready && !o.hold,
+                                          api:    o => o.ready && !o.hold,
+const checks = {                          batch:  o => o.ready && !o.hold,
+  portal: canDispatch,                  };
+  api:    canDispatch,
+  batch:  canDispatch,
+};
+```
+
+A new requirement arrives: every dispatch path must check a shipping label. Patch A needs one edit,
+patch B needs three — and if one is forgotten, the tests still pass.
+
+```
+$ ruledrift compare examples/patch_a_js examples/patch_b_js
+patch_a_js is easier to change: LOW vs MEDIUM
+
+                       patch_a_js        patch_b_js
+verdict                ✓ PASSED          ✗ BLOCKED
+risk                   LOW               MEDIUM
+copies                 0                 3
+edits per rule change  1                 3
+drifted rules          0                 0
+```
+
+A token-based clone detector (jscpd 4.0.5, default settings) finds 0 clones in patch B.
+
+## Quick start
+
+Needs Python 3.12 and [uv](https://docs.astral.sh/uv/).
+
+```
+uv sync
+uv run ruledrift check examples/patch_b
+```
+
+```
+✗ BLOCKED — 1 problem, merge not allowed
+
+1. Same condition copied in 3 places  [RD001 · MEDIUM]
+   o.ready and not o.hold
+   dispatch.py:4, dispatch.py:5, dispatch.py:6
+   Fix: Extract the rule into one function and call it from portal, api and batch.
+
+ruledrift 0.1.0 · input be05e866a18d
+```
+
+The first line is the verdict. It is the only colored line, and color is off when the output is not a
+terminal or `NO_COLOR` is set.
+
+## Verdicts and exit codes
+
+| Verdict | Exit | Meaning |
+|---|---|---|
+| ✓ PASSED | 0 | no problem at or above the `fail_on` level |
+| ✗ BLOCKED | 1 | a rule was violated, the patch must not be merged |
+| INCOMPLETE CHECK | 2 | some files could not be read; the rest was checked, this is not a pass |
+| ! NOT CHECKED | 2 | the check could not run: wrong path, bad config, unknown git revision |
+
+## Rules
+
+| Id | Risk | Finds |
+|---|---|---|
+| RD001 | MEDIUM | the same condition copied in several places |
+| RD002 | HIGH | copies of a condition no longer match, for example one copy misses `label` |
+| RD003 | MEDIUM | the patch adds another copy of an existing condition (only with `--base`) |
+
+Copies are matched after normalization, so renamed variables (`o`, `order`, `req`), reordered terms
+and De Morgan forms count as the same rule. For drift, the report names the copy that differs and
+gives a concrete input on which the copies disagree:
+
+```
+1. Copied conditions no longer match  [RD002 · HIGH]
+   order.ready and not order.hold and order.label
+   dispatch.py:5, dispatch.py:9, dispatch.py:13
+   missing term: label (absent in dispatch.py:13; present in 2 of 3 copies)
+   witness: hold=false, label=false, ready=true
+```
+
+## Commands
+
+```
+ruledrift check <path> [--base <rev>] [--format text|agent] [--verify-repro] [--no-cache] [--config <file>] [--out <dir>]
+ruledrift compare <path_a> <path_b> [--verify-repro] [--out <dir>]
+```
+
+| Option | What it does |
+|---|---|
+| `--base main` | judge only what the patch changed since `main`, including uncommitted and untracked files; older findings are listed apart and do not block |
+| `--format agent` | compact output for coding agents, see [docs/agent-integration.md](docs/agent-integration.md) |
+| `--verify-repro` | run a second time in a fresh process, compare `report.json` byte by byte and print its SHA-256 |
+| `--no-cache` | parse every file again (by default unchanged files are reused) |
+| `--out` | folder for the reports, default `ruledrift-out` |
+
+Files written to `--out`:
+
+- `report.json` — the full report: tool version, config hash, input hash, risk, findings with every location
+- `report.sarif` — SARIF 2.1.0 for the VS Code SARIF Viewer and GitHub code scanning
+- `compare.json` — from `compare`: both reports and their summaries
+
+## Reproducibility
+
+The verdict comes from fixed rules and a config file. No AI model is involved, and nothing depends on
+the time or the machine. The same code, rules and tool version give the same `report.json`, byte for byte:
+
+```
+$ ruledrift check examples/patch_b --verify-repro
+...
+reproducible: report.json sha256 5b6b08242259b65db870ad5eb938987f698d2c367c0b61c0db9a493b5bfe0b94
+```
+
+Dependencies are pinned in `uv.lock`; the Docker image pins its base images by digest:
+
+```
+docker build -t ruledrift .
+docker run --rm -v "$PWD/examples/patch_b:/project:ro" ruledrift
+```
+
+The default container command is `check /project --verify-repro --out /out`.
+
+## Config
+
+`ruledrift.toml` in the checked folder (or `--config <file>`):
+
+```toml
+exclude = ["tests", "__pycache__"]
+min_terms = 2        # shorter conditions are ignored
+fail_on = "MEDIUM"   # lowest risk that blocks the merge
+ignore = []          # finding ids a person accepted as intentional copies
+```
+
+## Use with an AI coding agent
+
+```
+agent writes code -> ruledrift check . --base HEAD --format agent
+  exit 1 -> the agent reads the problems and the fix hints, fixes, runs again
+  exit 0 -> the agent hands the code over
+```
+
+Hints are templates filled from the finding, so the loop stays reproducible.
+A snippet for `AGENTS.md` and a pre-commit hook: [docs/agent-integration.md](docs/agent-integration.md).
+
+## Examples
+
+| Folder | Result |
+|---|---|
+| `examples/patch_a`, `examples/patch_a_js` | ✓ PASSED: the rule is defined once |
+| `examples/patch_b`, `examples/patch_b_js` | ✗ BLOCKED, RD001: the rule is copied 3 times |
+| `examples/drift`, `examples/drift_js` | ✗ BLOCKED, RD002: `label` reached two copies of three |
+| `examples/registration` | ✗ BLOCKED, RD001: one registration check for web and mobile |
+
+## How it works
+
+1. tree-sitter parses Python and JavaScript; a file with a syntax error is still analysed where possible.
+2. Conditions are taken from `return` values, lambdas and arrow functions, and guard clauses
+   (`if (...) raise / return false`).
+3. Each condition is normalized: names become placeholders, terms are put in a fixed order,
+   negations are pushed down.
+4. Equal conditions form a group (RD001); copies that share most terms but differ are checked
+   for drift (RD002).
+5. Risk and the verdict come from the rules and `fail_on`; the report is written as text, JSON and SARIF.
+
+## Limitations
+
+- Python and JavaScript only.
+- A condition inside a plain `if` that does work (`if order.ready and not order.hold: send(order)`)
+  and comprehension filters are not extracted yet.
+- Copies are compared within one language.
+
+## Team
+
+| | |
+|---|---|
+| Oleksii Pometun | normalization, detection, hints |
+| Serhii Zarichnyi | parsing and language adapters |
+| Valentyn Karachevtsev | CLI, config, cache, risk, Docker |
+| Vsevolod Kutinov | reports, compare, agent output, examples |
