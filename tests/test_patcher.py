@@ -168,3 +168,17 @@ def test_ambiguous_or_missing_candidate_object_raises_patch_error():
     )
     with pytest.raises(PatchError, match="no candidate object"):
         resolve_candidate_object(missing)
+
+
+def test_optional_attr_resolves_candidate_object_with_extra_binding():
+    frag = Fragment(
+        language="javascript",
+        loc=Location("dispatch.js", 3, 3),
+        span=(0, 20),
+        symbol="portal",
+        form="accept",
+        tree=("and", ("optional_attr", "$0", "ready"), ("not", ("optional_attr", "$0", "hold"))),
+        bindings=(("$0", "order"), ("$1", "ctx")),
+        text="order?.ready && !order?.hold",
+    )
+    assert resolve_candidate_object(frag) == "order"

@@ -10,7 +10,7 @@ import re
 
 from .model import Fragment
 
-_MISSING_TERM_RE = re.compile(r"^missing term: ([^ (]+)(?: \(absent in ([^;]+);)?")
+_MISSING_TERM_RE = re.compile(r"^missing term: (.+?)(?: \(absent in ([^;]+);.*)?$")
 
 
 def _format_loc(frag: Fragment) -> str:
@@ -31,7 +31,7 @@ def _format_locs(frags: list[Fragment], max_items: int = 3) -> str:
 def _target_names(fragments: list[Fragment]) -> str:
     n = len(fragments)
     symbols = [f.symbol for f in fragments if f.symbol]
-    if len(symbols) == n and n <= 4:
+    if len(symbols) == n and len(set(symbols)) == n and n <= 4:
         if n == 2:
             return f"{symbols[0]} and {symbols[1]}"
         return f"{', '.join(symbols[:-1])} and {symbols[-1]}"
@@ -63,7 +63,7 @@ def build_hint(
 
     if rule in ("RD001", "RD003"):
         symbols = [f.symbol for f in fragments if f.symbol]
-        if len(symbols) == n and n <= 4:
+        if len(symbols) == n and len(set(symbols)) == n and n <= 4:
             names = f"{symbols[0]} and {symbols[1]}" if n == 2 else f"{', '.join(symbols[:-1])} and {symbols[-1]}"
             return f"Extract the rule into one function and call it from {names}."
         locs = _format_locs(fragments, max_items=3)
@@ -73,9 +73,12 @@ def build_hint(
     headline = difference[0] if difference else ""
     if m := _MISSING_TERM_RE.match(headline):
         term, absent = m.group(1), m.group(2)
+        term_desc = f"missing '{term}'" if len(term) <= 36 else "the missing condition"
         if absent and "," not in absent:
-            return f"Add missing '{term}' to {absent} and extract one shared function."
-        return f"Align '{term}' across {_target_names(fragments)} and extract one shared function."
+            return f"Add {term_desc} to {absent} and extract one shared function."
+        if len(term) <= 36:
+            return f"Align '{term}' across {_target_names(fragments)} and extract one shared function."
+        return f"Align the missing condition across {_target_names(fragments)} and extract one shared function."
 
     if headline.startswith("comparison differs:"):
         return f"Align the differing comparison across {_target_names(fragments)} and extract one shared function."

@@ -100,7 +100,7 @@ def _is_num_lit(node: tuple) -> bool:
 
 
 def _is_eq_lit(node: tuple) -> bool:
-    return len(node) == 3 and node[0] == "lit" and node[1] in ("str", "null")
+    return len(node) == 3 and node[0] == "lit" and node[1] in ("str", "null", "undefined")
 
 
 _NULL = ("lit", "null", None)
