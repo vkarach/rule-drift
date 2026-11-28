@@ -46,3 +46,4 @@ class Report:
     risk: Risk
     findings: list[Finding] = field(default_factory=list)
     skipped: list[str] = field(default_factory=list)
+    base: str = ""  # commit the patch is compared with, empty without --base
