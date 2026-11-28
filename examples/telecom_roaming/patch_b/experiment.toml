@@ -1,0 +1,12 @@
+attribute = "kyc_verified"
+test_command = "pytest -q tests/test_roaming.py"
+timeout = 15
+
+[target]
+file = "portal.py"
+symbol = "portal_activate"
+
+[probes]
+portal = "pytest -q probes/test_probes.py -k test_probe_portal"
+api = "pytest -q probes/test_probes.py -k test_probe_api"
+batch = "pytest -q probes/test_probes.py -k test_probe_batch"
