@@ -8,6 +8,10 @@ from .parsing import EXTENSIONS
 VENV_MARKER = "pyvenv.cfg"
 
 
+def project_dir(root: Path) -> Path:
+    return root.parent if root.is_file() else root
+
+
 def discover(root: Path, include: tuple[str, ...], exclude: tuple[str, ...]) -> list[tuple[str, Path]]:
     """Source files under root, sorted for a stable order."""
     if root.is_file():

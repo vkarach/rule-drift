@@ -16,6 +16,7 @@ DIFF = (
     "--find-renames",
     "--relative",
     "--text",
+    "--ignore-cr-at-eol",
     "--no-color",
     "--no-ext-diff",
     "--no-textconv",

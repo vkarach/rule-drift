@@ -81,6 +81,14 @@ def test_moved_file_without_edits_is_not_touched(tmp_path):
     assert not touched(tmp_path, copy("moved.py", 2, 6))
 
 
+def test_windows_line_endings_alone_do_not_touch_a_line(tmp_path):
+    repo(tmp_path, app="a = 1\nb = 2\nc = 3\n")
+    (tmp_path / "app.py").write_bytes(b"a = 1\r\nb = 20\r\nc = 3\r\n")
+    assert touched(tmp_path, copy("app.py", 2))
+    assert not touched(tmp_path, copy("app.py", 1))
+    assert not touched(tmp_path, copy("app.py", 3))
+
+
 def test_paths_are_relative_to_a_project_inside_the_repository(tmp_path):
     repo(tmp_path, **{"service/app": "a = 1\n", "other": "a = 1\n"})
     write(tmp_path / "service" / "app.py", "a = 2\n")

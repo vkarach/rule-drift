@@ -3,26 +3,30 @@ from dataclasses import replace
 from pathlib import Path
 
 from . import __version__, adapters, changes, detect, risk
+from .cache import Cache
 from .config import Config
 from .model import Fragment, Report
 from .parsing import EXTENSIONS, parse
-from .source import discover
+from .source import discover, project_dir
 
 
-def run(root: Path, config: Config, base: str | None = None) -> Report:
-    folder = root.parent if root.is_file() else root
+def run(root: Path, config: Config, base: str | None = None, cache: Cache | None = None) -> Report:
+    folder = project_dir(root)
     commit = changes.resolve(folder, base) if base else ""
     digest = hashlib.sha256()
     fragments: list[Fragment] = []
     skipped: list[str] = []
     for rel, path in discover(root, config.include, config.exclude):
         source = path.read_bytes()
-        digest.update(rel.encode() + b"\0" + hashlib.sha256(source).digest())
-        language = EXTENSIONS[path.suffix]
-        tree = parse(language, source)
-        if tree.root_node.has_error:
+        content = hashlib.sha256(source)
+        digest.update(rel.encode() + b"\0" + content.digest())
+        cached = cache.get(rel, content.hexdigest()) if cache else None
+        found, error = cached or _extract(EXTENSIONS[path.suffix], rel, source)
+        if cache:
+            cache.put(rel, content.hexdigest(), found, error)
+        fragments += found
+        if error:
             skipped.append(rel)
-        fragments += adapters.extract(language, rel, tree, source)
     findings = detect.detect(fragments, config.min_terms)
     if commit:
         changed = changes.changed_lines(folder, commit)
@@ -36,3 +40,8 @@ def run(root: Path, config: Config, base: str | None = None) -> Report:
         skipped=skipped,
         base=commit,
     )
+
+
+def _extract(language: str, file: str, source: bytes) -> tuple[list[Fragment], bool]:
+    tree = parse(language, source)
+    return adapters.extract(language, file, tree, source), tree.root_node.has_error

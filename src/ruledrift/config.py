@@ -5,6 +5,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from .model import RISK_ORDER
+from .source import project_dir
 
 CONFIG_NAME = "ruledrift.toml"
 DEFAULT_EXCLUDE = (
@@ -33,7 +34,7 @@ class Config:
 
 
 def load(root: Path, explicit: Path | None = None) -> Config:
-    path = explicit or (root.parent if root.is_file() else root) / CONFIG_NAME
+    path = explicit or project_dir(root) / CONFIG_NAME
     if explicit is None and not path.is_file():
         return Config()
     data = tomllib.loads(path.read_text(encoding="utf-8"))
