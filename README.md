@@ -164,6 +164,16 @@ A snippet for `AGENTS.md` and a pre-commit hook: [docs/agent-integration.md](doc
 | `examples/drift`, `examples/drift_js` | ✗ BLOCKED, RD002: `label` reached two copies of three |
 | `examples/registration` | ✗ BLOCKED, RD001: one registration check for web and mobile |
 
+## Check everything at once
+
+```
+uv run python tools/smoke.py
+```
+
+Runs every example and odd inputs — empty folder, syntax error, a file not in UTF-8, an unreadable
+file, a bad config, git with `--base` — and compares exit codes and output with the expected ones.
+The odd inputs are created in a temporary folder. Exit 0 means all 26 cases behave as expected.
+
 ## How it works
 
 1. tree-sitter parses Python and JavaScript; a file with a syntax error is still analysed where possible.
