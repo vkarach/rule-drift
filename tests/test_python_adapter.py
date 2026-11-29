@@ -121,7 +121,7 @@ def test_multiline_condition_keeps_utf8_byte_offsets_and_ignores_comments():
     assert fragment.text == expression.decode()
 
 
-def test_local_assignment_is_normalized_but_called_function_name_is_kept():
+def test_local_value_is_substituted_but_called_function_name_is_kept():
     source = b"""def check(order, limit=3):
     ready = order.ready
     return ready and can_dispatch(order, minimum=limit)
@@ -129,8 +129,9 @@ def test_local_assignment_is_normalized_but_called_function_name_is_kept():
 
     [fragment] = extract("rules.py", parse("python", source), source)
 
-    assert fragment.bindings == (("$0", "ready"), ("$1", "order"), ("$2", "limit"))
-    assert fragment.tree == ("and", "$0", ("call", "can_dispatch", "$1", ("keyword", "minimum", "$2")))
+    assert fragment.bindings == (("$0", "order"), ("$1", "limit"))
+    assert fragment.tree == (
+        "and", ("attr", "$0", "ready"), ("call", "can_dispatch", "$0", ("keyword", "minimum", "$1")))
 
 
 def test_single_parameter_condition_keeps_tuple_tree():

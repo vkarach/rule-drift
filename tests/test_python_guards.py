@@ -66,7 +66,7 @@ def test_guards_with_equal_outcomes_are_merged(outcome, form):
     assert fragment.bindings == (("$0", "first"), ("$1", "second"))
 
 
-def test_different_outcomes_and_intervening_statements_end_guard_groups():
+def test_refusals_with_different_answers_join_and_intervening_statements_end_the_group():
     source = b"""def check(order):
     if order.a: return False
     if order.b: return None
@@ -78,7 +78,9 @@ def test_different_outcomes_and_intervening_statements_end_guard_groups():
 
     fragments = extract("rules.py", parse("python", source), source)
 
-    assert [fragment.text for fragment in fragments] == ["order.a", "order.b", "order.c", "order.d", "order.e"]
+    assert [fragment.text for fragment in fragments] == [
+        "order.a or order.b or order.c or order.d", "order.a", "order.b", "order.c", "order.d", "order.e",
+    ]
     assert all(fragment.form == "reject" for fragment in fragments)
 
 
