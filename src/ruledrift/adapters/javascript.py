@@ -7,6 +7,7 @@ from tree_sitter import Node, Tree
 
 from ..model import Fragment, Location
 from ._syntax import Exit, boolean_operands, exit_chain, guard_group, if_context, is_answer, syntax_tokens, verdict
+from ._syntax import CRITICAL, MAX_NEGATIONS, negation_run
 from ._syntax import source_text as _text
 from ._syntax import unwrap_parentheses as _unwrap
 from ._syntax import walk
@@ -70,10 +71,26 @@ def extract(file: str, tree: Tree, source: bytes, notes: list[str] | None = None
             found = _value_predicates(expression)
 
         for expressions, form, decision in found:
-            fragments.append(_fragment(
-                file, source, scope, scope_names, module, context, switch, expressions, form, decision,
-            ))
+            line = node.start_point.row + 1
+            run = negation_run([*expressions, *(outer for outer, _ in context)], _negated)
+            if run > MAX_NEGATIONS:
+                if notes is not None:
+                    notes.append(f"{CRITICAL}{file}:{line}: {run} negations in a row (limit {MAX_NEGATIONS}), "
+                                 "condition not analysed")
+                continue
+            try:
+                fragments.append(_fragment(
+                    file, source, scope, scope_names, module, context, switch, expressions, form, decision,
+                ))
+            except RecursionError:
+                if notes is not None:
+                    notes.append(f"{CRITICAL}{file}:{line}: condition nested too deeply, not analysed")
     return fragments
+
+
+def _negated(node: Node) -> Node | None:
+    operator = node.child_by_field_name("operator") if node.type == "unary_expression" else None
+    return node.child_by_field_name("argument") if operator is not None and operator.type == "!" else None
 
 
 def _own_predicates(node: Node, source: bytes, grouped_guards: set[Node]) -> list[_Predicate]:

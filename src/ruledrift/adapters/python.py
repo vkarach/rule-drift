@@ -7,6 +7,7 @@ from tree_sitter import Node, Tree
 
 from ..model import Fragment, Location
 from ._syntax import Exit, boolean_operands, exit_chain, guard_group, if_context, is_answer, syntax_tokens, verdict
+from ._syntax import CRITICAL, MAX_NEGATIONS, negation_run
 from ._syntax import source_text as _text
 from ._syntax import unwrap_parentheses as _unwrap
 from ._syntax import walk as _walk
@@ -17,6 +18,9 @@ _CONDITIONS = {
 }
 _LITERALS = {"false", "float", "integer", "none", "string", "true"}
 _COMPARISON_OPERATORS = {"==", "!=", "<", "<=", ">", ">="}
+_SITES = frozenset({
+    "assert_statement", "elif_clause", "if_clause", "if_statement", "lambda", "return_statement", "while_statement",
+})
 _FOLDABLE = _CONDITIONS | _LITERALS | {"subscript", "unary_operator"}
 _QUANTIFIERS = {"all": "and", "any": "or"}
 _ANSWERS = {"call", "dictionary", "false", "float", "integer", "list", "none", "string", "tuple"}
@@ -50,7 +54,7 @@ def extract(file: str, tree: Tree, source: bytes, notes: list[str] | None = None
     for node in _walk(tree.root_node):
         if node.type in {"match_statement", "while_statement"}:
             note(node, f"{node.type.split('_')[0]} control flow")
-        if node.type not in {"return_statement", "if_statement", "elif_clause", "lambda", "if_clause"}:
+        if node.type not in _SITES:
             continue
         if node in grouped_guards or node.has_error:
             continue
@@ -64,6 +68,10 @@ def extract(file: str, tree: Tree, source: bytes, notes: list[str] | None = None
         local_names = _local_names(scope, source, locals_by_scope)
         if node.type in {"if_statement", "elif_clause"}:
             predicates = _branch_predicates(node, source, grouped_guards, chained, note)
+        elif node.type in {"assert_statement", "while_statement"}:
+            test = node.child_by_field_name("condition") if node.type == "while_statement" else _return_value(node)
+            expressions = _accept_condition(test)
+            predicates = [(expressions, "accept", "loop" if node.type == "while_statement" else "assert")] if expressions else []
         elif node.type == "if_clause":
             clauses = node.parent.named_children
             loops = [c for c in clauses if c.type == "for_in_clause"]
@@ -93,9 +101,11 @@ def extract(file: str, tree: Tree, source: bytes, notes: list[str] | None = None
                 while sibling is not None:
                     if not sibling.is_extra:
                         guard = _guard(sibling, source)
-                        if guard is None:
+                        chain = _elif_chain(sibling, source) if guard is None else None
+                        if guard is None and chain is None:
                             break
-                        preceding.append((guard[0], False))
+                        tests = [guard[0]] if guard is not None else chain[0]
+                        preceding.extend((test, False) for test in reversed(tests))
                     sibling = sibling.prev_named_sibling
                 context = [*context, *reversed(preceding)]
         for expressions, form, decision in predicates:
@@ -113,8 +123,19 @@ def extract(file: str, tree: Tree, source: bytes, notes: list[str] | None = None
                     expressions = [definition]
                 elif _text(expressions[0], source) in local_names and values.local(expressions[0]) is None:
                     note(node, "branch variable treated symbolically")
-            fragments.append(_fragment(file, source, symbol, local_names, values, context, expressions,
-                                       form, decision, node.start_point.row + 1))
+            line = node.start_point.row + 1
+            run = negation_run([*expressions, *(outer for outer, _ in context)], _negated)
+            if run > MAX_NEGATIONS:
+                if notes is not None:
+                    notes.append(f"{CRITICAL}{file}:{line}: {run} negations in a row (limit {MAX_NEGATIONS}), "
+                                 "condition not analysed")
+                continue
+            try:
+                fragments.append(_fragment(file, source, symbol, local_names, values, context, expressions,
+                                           form, decision, line))
+            except RecursionError:
+                if notes is not None:
+                    notes.append(f"{CRITICAL}{file}:{line}: condition nested too deeply, not analysed")
     return fragments
 
 
@@ -127,7 +148,7 @@ def _branch_predicates(
 
 
 def _own_predicates(node: Node, source: bytes, grouped_guards: set[Node], note: _Note) -> list[_Predicate]:
-    group = guard_group(node, source, grouped_guards, _guard)
+    group = _elif_group(node, source, grouped_guards) or guard_group(node, source, grouped_guards, _guard)
     if group is not None:
         expressions, outcome = group
         return [(expressions, "accept" if outcome == "true" else "reject", "")]
@@ -179,6 +200,24 @@ def _own_predicates(node: Node, source: bytes, grouped_guards: set[Node], note: 
     return []
 
 
+def _elif_group(node: Node, source: bytes, grouped_guards: set[Node]) -> tuple[list[Node], str | tuple] | None:
+    chain = _elif_chain(node, source)
+    if chain is None:
+        return None
+    expressions, outcome = chain
+    grouped_guards.update(node.children_by_field_name("alternative"))
+    sibling = node.next_named_sibling
+    while sibling is not None:
+        if not sibling.is_extra:
+            guard = _guard(sibling, source)
+            if guard is None or guard[1] != outcome:
+                break
+            expressions = [*expressions, guard[0]]
+            grouped_guards.add(sibling)
+        sibling = sibling.next_named_sibling
+    return expressions, outcome
+
+
 def _value_predicates(
     node: Node, source: bytes, local_names: set[str], values: Values, note: _Note,
 ) -> list[_Predicate]:
@@ -222,6 +261,10 @@ def _value_predicates(
     if inner.type == "call":
         note(node, "call result treated symbolically")
     return [(expressions, "accept", "")] if expressions else []
+
+
+def _negated(node: Node) -> Node | None:
+    return node.child_by_field_name("argument") if node.type == "not_operator" else None
 
 
 def _statements(body: Node | None) -> list[Node]:
@@ -282,6 +325,22 @@ def _accept_condition(expression: Node | None) -> tuple[Node, ...]:
 def _guard(node: Node, source: bytes) -> tuple[Node, str | tuple] | None:
     if node.type != "if_statement" or node.has_error or node.child_by_field_name("alternative") is not None:
         return None
+    return _guard_clause(node, source)
+
+
+def _elif_chain(node: Node, source: bytes) -> tuple[list[Node], str | tuple] | None:
+    if node.type != "if_statement" or node.has_error:
+        return None
+    alternatives = node.children_by_field_name("alternative")
+    if not alternatives or any(alternative.type != "elif_clause" for alternative in alternatives):
+        return None
+    guards = [_guard_clause(clause, source) for clause in (node, *alternatives)]
+    if any(guard is None for guard in guards) or len({guard[1] for guard in guards}) != 1:
+        return None
+    return [guard[0] for guard in guards], guards[0][1]
+
+
+def _guard_clause(node: Node, source: bytes) -> tuple[Node, str | tuple] | None:
     condition = node.child_by_field_name("condition")
     body = node.child_by_field_name("consequence")
     if condition is None or body is None:
@@ -467,6 +526,8 @@ def _condition_tree(
                 if items and all(item.type != "list_splat" for item in items):
                     terms = [term(item) for item in items]
                     return terms[0] if len(terms) == 1 else (_QUANTIFIERS[builtin], *terms)
+        if (read := _getattr(callee, arguments, source, local_names)) is not None:
+            return ("attr", base(read[0]), read[1])
         if argument is not None and argument.type == "string" and callee.type == "attribute":
             key = _string_value(argument, source)
             if key is not None and _text(callee.child_by_field_name("attribute"), source) == "get":
@@ -489,6 +550,17 @@ def _only_argument(arguments: Node) -> Node | None:
         return None
     children = [child for child in arguments.named_children if not child.is_extra]
     return children[0] if len(children) == 1 else None
+
+
+def _getattr(callee: Node, arguments: Node, source: bytes, local_names: set[str]) -> tuple[Node, str] | None:
+    name = _text(callee, source)
+    if name != "getattr" or name in local_names or arguments.type != "argument_list":
+        return None
+    values = [child for child in arguments.named_children if not child.is_extra]
+    if len(values) != 2 or values[1].type != "string":
+        return None
+    field = _string_value(values[1], source)
+    return (values[0], field) if field is not None and field.isidentifier() else None
 
 
 def _comparison(operator: str, left: tuple | str, right: tuple | str) -> tuple:

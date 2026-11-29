@@ -72,3 +72,8 @@ class Report:
     experiment: Experiment | None = None  # set only with --experiment
     analysis_notes: list[str] = field(default_factory=list)
     coverage: dict[str, int] = field(default_factory=dict)
+    critical: list[str] = field(default_factory=list)  # conditions not analysed; any entry makes the check incomplete
+
+    @property
+    def incomplete(self) -> bool:
+        return bool(self.unreadable or self.critical)

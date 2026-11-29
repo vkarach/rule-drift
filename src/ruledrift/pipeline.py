@@ -6,6 +6,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from . import __version__, adapters, changes, detect, hints, risk
+from .adapters._syntax import CRITICAL
 from .cache import Cache
 from .config import Config
 from .model import Finding, Fragment, Report
@@ -64,6 +65,8 @@ def run(
     coverage = {"files_read": files_read, "extracted": len(fragments), "eligible": 0}
     findings = detect.detect(fragments, config.min_terms, ignored_ids=frozenset(config.ignore),
                              previous=prior, coverage=coverage, notes=notes)
+    critical = sorted({note.removeprefix(CRITICAL) for note in notes if note.startswith(CRITICAL)})
+    notes = [note for note in notes if not note.startswith(CRITICAL)]
     if commit:
         changed = changes.changed_lines(folder, commit, skip=unreadable)
         findings = _against_base(findings, changed, base_rules)
@@ -78,6 +81,7 @@ def run(
         base=commit,
         analysis_notes=[*headlines, *sorted(set(notes))],
         coverage=coverage,
+        critical=critical,
     )
 
 
@@ -90,7 +94,10 @@ def _is_wide(source: bytes) -> bool:
 def _extract(language: str, file: str, source: bytes) -> tuple[list[Fragment], bool, list[str]]:
     tree = parse(language, source)
     notes: list[str] = []
-    found = adapters.extract(language, file, tree, source, notes=notes)
+    try:
+        found = adapters.extract(language, file, tree, source, notes=notes)
+    except RecursionError:
+        return [], True, [f"{CRITICAL}{file}: nested too deeply, the file was not analysed"]
     return found, has_syntax_error(language, tree), notes
 
 

@@ -51,8 +51,9 @@ def to_compare(a: Report, b: Report, names: tuple[str, str], fail_on=("MEDIUM", 
         lines.append(label.ljust(width) + "".join(cells).rstrip())
     for name, report in zip(names, (a, b)):
         judged, _ = split(report)
-        if judged or report.unreadable:
+        if judged or report.incomplete:
             lines += ["", f"{name}:"] + [f"  cannot read: {p}" for p in report.unreadable]
+            lines += [f"  critical: {c}" for c in report.critical]
             for n, finding in enumerate(judged, 1):
                 lines += _problem(n, finding)
     footer = [f"ruledrift {a.tool_version}"] + [f"{n} input {r.input_hash[:12]}" for n, r in zip(names, (a, b))]

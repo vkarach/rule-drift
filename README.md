@@ -86,7 +86,7 @@ terminal or `NO_COLOR` is set.
 |---|---|---|
 | ✓ PASSED | 0 | no problem at or above the `fail_on` level |
 | ✗ BLOCKED | 1 | a rule was violated, the patch must not be merged |
-| INCOMPLETE CHECK | 2 | some files could not be read; the rest was checked, this is not a pass |
+| INCOMPLETE CHECK | 2 | some files could not be read, or a condition could not be analysed (`critical`); the rest was checked, this is not a pass |
 | ! NOT CHECKED | 2 | the check could not run: wrong path, no Python or JavaScript files, bad config, unknown git revision |
 
 ## Rules
@@ -223,7 +223,12 @@ The odd inputs are created in a temporary folder. Exit 0 means all 58 cases beha
 
 1. tree-sitter parses Python and JavaScript; a file with a syntax error is still analysed where possible.
 2. The adapters extract predicates from supported returns, lambdas, arrow functions and guards.
-   In Python they also follow action branches, comprehension filters and returned predicate fields.
+   In Python they also follow action branches, comprehension filters, returned predicate fields,
+   `if`/`elif` guard chains, `assert` and `while`. A `while` condition counts only as a copy of a
+   rule written in another function. In JavaScript they also follow `if`/`else` that returns
+   `true`/`false`, conditional (`?:`) returns and action branches.
+   A condition with more than 10 negations in a row (`not not ...`, `!!...`) or nested too deeply
+   is reported as `critical` and skipped; the rest of the project is still checked.
 3. Each condition is normalized: names become placeholders, terms are put in a fixed order,
    negations are pushed down.
 4. Equal conditions form a group (RD001); copies that share most terms but differ are checked
@@ -232,16 +237,20 @@ The odd inputs are created in a temporary folder. Exit 0 means all 58 cases beha
 
 ## Limitations
 
-- Python and JavaScript only.
+- Python and JavaScript only (`.py`, `.js`, `.mjs`, `.cjs`, `.jsx`); TypeScript is not parsed.
 - Python extracts action branches, conditional returns, single-loop comprehension filters,
   explicit predicates in returned dictionaries, and adjacent local predicate assignments.
   Earlier branches, enclosing tests and consecutive exit guards contribute to the path.
   Conditions outside this subset can require additional control-flow or data-flow analysis.
   The `coverage` field counts files read, predicates extracted and predicates eligible for comparison.
   Recognized limitations are listed under `analysis_notes` in JSON and in the console.
-  The JavaScript adapter supports returns, arrow functions and guards.
+  The JavaScript adapter supports returns, arrow functions, guards, `if`/`else` boolean returns,
+  conditional returns and action branches.
 - In JavaScript, a copy that destructures its fields (`({ paid }) => ...`) is not matched with a copy
   that reads them as `order.paid`.
+- Drift covers a missing or extra term, a differing comparison, a negated term and a near-identical
+  string (`"pending"` vs `"pendng"`). Between two-term rules, different strings and a negated term
+  are separate cases, unless the strings are near-identical or several copies outvote the odd one.
 - Copies are compared within one language. With `--base`, an unambiguous file, symbol
   and use of a condition can identify former copies even after lines move. A modeled
   difference with a counterexample supplies additional evidence for RD002.
