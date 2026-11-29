@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 
+from ..report.text_report import _paint, use_color
 from . import providers, settings
 
 # name, menu label, where a key comes from (API) or how to install the tool (CLI)
@@ -23,16 +24,12 @@ _HOW = {name: how for name, _, how in CHOICES}
 _LABEL = {name: label.split()[0] for name, label, _ in CHOICES}
 
 
-def _paint(text: str, code: str) -> str:
-    return f"\033[{code}m{text}\033[0m" if sys.stdout.isatty() and "NO_COLOR" not in os.environ else text
-
-
 def green(text: str) -> str:
-    return _paint(text, "32")
+    return _paint(text, "green", use_color())
 
 
 def red(text: str) -> str:
-    return _paint(text, "31")
+    return _paint(text, "red", use_color())
 
 
 def key_env(name: str) -> str | None:
