@@ -192,6 +192,19 @@ def test_js_array_includes_matches_disjunction():
     assert normalize(fa) == normalize(fb)
 
 
+def test_js_array_includes_with_one_element_or_a_variable_array():
+    from ruledrift import adapters
+    from ruledrift.parsing import parse
+
+    def tree(src: bytes):
+        return normalize(adapters.extract("javascript", "a.js", parse("javascript", src), src)[0])
+
+    one = tree(b"export const a = u => u.active && ['SK'].includes(u.region);\n")
+    assert one == tree(b"export const a = u => u.active && u.region === 'SK';\n")
+    # an array that is not a literal stays a call
+    assert "includes" in str(tree(b"export const a = u => u.active && REGIONS.includes(u.region);\n"))
+
+
 def test_render_tree_keeps_receiver_when_attr_collides_with_local_name():
     from ruledrift.normalize import render_tree
 

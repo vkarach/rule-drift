@@ -299,6 +299,34 @@ def _disjoint_num_ranges(fp1: SemanticFingerprint, fp2: SemanticFingerprint) -> 
     return False
 
 
+def _is_str_cmp(term: tuple, op: str) -> bool:
+    return term[0] == "cmp" and term[1] == op and term[3][0:2] == ("lit", "str")
+
+
+def _case_refinement(extra: frozenset, shared: frozenset) -> bool:
+    """`seg != '**' and seg == '*'` next to `seg != '**'`: an `elif` case, since `== '*'` already implies `!= '**'`."""
+    if len(extra) != 1:
+        return False
+    (term,) = extra
+    return _is_str_cmp(term, "==") and any(
+        _is_str_cmp(other, "!=") and other[2] == term[2] and other[3] != term[3] for other in shared
+    )
+
+
+_ORDERING = frozenset({"<", "<=", ">", ">="})
+
+
+def _moved_bound(first: tuple, second: tuple) -> bool:
+    """`tenure >= 30` vs `tenure > 30`, or `age >= 18` vs `age >= 21`: one value, one bound that moved."""
+    if not (first[0] == second[0] == "cmp" and first[2] == second[2]):
+        return False
+    if first[1] not in _ORDERING or second[1] not in _ORDERING:
+        return False
+    if first[3] == second[3]:
+        return first[1] != second[1]
+    return first[1] == second[1] and _is_num_lit(first[3]) and _is_num_lit(second[3])
+
+
 def _check_aligned_pair_drift(
     a1: tuple,
     a2: tuple,
@@ -322,20 +350,8 @@ def _check_aligned_pair_drift(
         # exactly one side has extra terms; both sides empty means equal trees
         extra, extra_names = (only2, names2) if not only1 else (only1, names1) if not only2 else ((), None)
         if 1 <= len(extra) <= max_extra_terms:
-            # An `elif` case branch (`seg != '**' && seg == '*'`) compared against the fallback (`seg != '**' && ...`)
-            # is a disjoint case refinement, not a missing term: `seg == '*'` already subsumes `seg != '**'`.
-            if len(extra) == 1 and len(shared) == min_shared_terms:
-                ex = next(iter(extra))
-                if (
-                    ex[0] == "cmp"
-                    and ex[1] == "=="
-                    and ex[3][0:2] == ("lit", "str")
-                    and any(
-                        s[0] == "cmp" and s[1] == "!=" and s[2] == ex[2] and s[3][0:2] == ("lit", "str") and s[3] != ex[3]
-                        for s in shared
-                    )
-                ):
-                    return None
+            if len(shared) == min_shared_terms and _case_refinement(extra, shared):
+                return None
             added = ", ".join(sorted(_show(e, extra_names, num_formats) for e in extra))
             return ("extra_term", f"extra/missing term: {added}", None)
 
@@ -390,48 +406,23 @@ def _check_aligned_pair_drift(
                 if difference is not None and not difference.equivalent:
                     return ("comparison", (first, second), difference.compact_witness)
 
-    # Combined drift: copies sharing 2+ terms where one side both misses a term and drifts on a comparison
-    if len(shared) >= min_shared_terms and sorted((len(only1), len(only2))) == [1, 2]:
-        for e1 in sorted(only1, key=render_tree):
-            for e2 in sorted(only2, key=render_tree):
-                if e1[0] == "cmp" and e2[0] == "cmp" and e1[2] == e2[2]:
-                    disjoint_str_eq = (
-                        e1[1] == e2[1]
-                        and e1[1] in ("==", "!=")
-                        and e1[3][0:2] == ("lit", "str")
-                        and e2[3][0:2] == ("lit", "str")
-                        and e1[3] != e2[3]
-                        and not _likely_typo(e1[3][2], e2[3][2])
-                    )
-                    disjoint_num_eq = (
-                        e1[1] == e2[1]
-                        and e1[1] in ("==", "!=")
-                        and _is_num_lit(e1[3])
-                        and _is_num_lit(e2[3])
-                        and abs(e1[3][2] - e2[3][2]) > 1
-                    )
-                    literal_cmp = (
-                        not disjoint_str_eq
-                        and not disjoint_num_eq
-                        and e1[3][0] == "lit"
-                        and e2[3][0] == "lit"
-                        and (e1[1] != e2[1] or e1[3] != e2[3])
-                    )
-                    relational_cmp = e1[3] == e2[3] and e1[1] != e2[1]
-                    if literal_cmp or relational_cmp:
-                        rem1 = only1 - {e1}
-                        rem2 = only2 - {e2}
-                        extra_term, extra_names = (
-                            (next(iter(rem1)), names1) if rem1 else (next(iter(rem2)), names2)
-                        )
-                        extra_str = _show(extra_term, extra_names, num_formats)
-                        (first, n1), (second, n2) = sorted(
-                            ((e1, names1), (e2, names2)), key=lambda side: render_tree(side[0], human=True)
-                        )
-                        cmp_str = f"{_show(first, n1, num_formats)} vs {_show(second, n2, num_formats)}"
-                        sem = semantic_compare(a1, a2, names=names, num_formats=num_formats)
-                        witness = sem.compact_witness if sem is not None else _numeric_counterexample(first, second, n1, n2, num_formats)
-                        return ("semantic", f"missing term: {extra_str}; comparison differs: {cmp_str}", witness)
+    # A missing term and a moved bound at once: `active && tenure >= 30 && kyc` vs `active && tenure > 30`
+    if len(shared) >= min_shared_terms and {len(only1), len(only2)} == {1, 2}:
+        (one, bound_names), (rest, rest_names) = sorted(((only1, names1), (only2, names2)), key=lambda s: len(s[0]))
+        (bound,) = one
+        moved = sorted((term for term in rest if _moved_bound(bound, term)), key=render_tree)
+        if moved:
+            (missing,) = rest - {moved[0]}
+            (first, n1), (second, n2) = sorted(
+                ((bound, bound_names), (moved[0], rest_names)), key=lambda side: render_tree(side[0], human=True)
+            )
+            detail = (
+                f"missing term: {_show(missing, rest_names, num_formats)}; "
+                f"comparison differs: {_show(first, n1, num_formats)} vs {_show(second, n2, num_formats)}"
+            )
+            difference = semantic_compare(a1, a2, names=names, num_formats=num_formats)
+            witness = difference.compact_witness if difference is not None else None
+            return ("semantic", detail, witness or _numeric_counterexample(first, second, n1, n2, num_formats))
 
     # Two shared terms prove a copy, with fewer an opposite term is an ordinary other branch
     if len(shared) >= min_shared_terms and len(only1) == 1 and len(only2) == 1:
@@ -629,14 +620,18 @@ def _http_dispatch_only(item: _NormItem) -> bool:
     return True
 
 
-_CALL_TAGS = frozenset({"call", "optional_call"})
+_ARRAY_IS_ARRAY = ("attr", ("sym", "Array"), "isArray")
 
 
 def _is_shape_call(node: tuple) -> bool:
-    if node[0] not in _CALL_TAGS:
-        return False
-    fn = node[1]
-    return (isinstance(fn, str) and fn in _SHAPE_CALLS) or fn == ("attr", ("sym", "Array"), "isArray")
+    """`isinstance(x, str)`, `len(x)`, `Array.isArray(x)`."""
+    fn = node[1] if len(node) > 1 else None
+    return node[0] in ("call", "optional_call") and ((isinstance(fn, str) and fn in _SHAPE_CALLS) or fn == _ARRAY_IS_ARRAY)
+
+
+def _is_typeof(node: tuple) -> bool:
+    """JS `typeof x`: the adapter keeps it as opaque text."""
+    return node[0] == "opaque" and str(node[1]).lstrip().startswith("typeof ")
 
 
 def _shape_only(tree) -> bool:
@@ -652,7 +647,7 @@ def _shape_only(tree) -> bool:
             continue
         if tag == "null_test" or tag == "lit" or (isinstance(tag, str) and tag.startswith("$")):
             continue
-        if tag == "opaque" and isinstance(node[1], str) and node[1].strip().startswith("typeof "):
+        if _is_typeof(node):
             continue
         if tag in ("cmp", "predicate"):
             pending.extend(node[2:])
@@ -665,46 +660,25 @@ def _shape_only(tree) -> bool:
     return True
 
 
-def _is_type_check(term: tuple) -> bool:
-    """True when a single term is purely a runtime type/length inspection (e.g. `isinstance(...)`, `len(x) > 1`)."""
-    node = term[1] if is_node(term) and term[0] == "not" else term
-    if not is_node(node):
-        return False
-    if _is_shape_call(node):
+def _is_plumbing(term: tuple) -> bool:
+    """A type or length check (`isinstance(x, str)`, `len(x) > 1`, `typeof x == 'object'`) or a bare local flag."""
+    if term[0] == "not":
+        term = term[1]
+    if _is_var(term):
         return True
-    if node[0] == "cmp":
-        lhs = node[2]
-        if is_node(lhs) and (
-            _is_shape_call(lhs)
-            or (lhs[0] == "opaque" and str(lhs[1]).strip().startswith("typeof "))
-        ):
-            return True
-    return False
+    if term[0] == "cmp" and is_node(term[2]):
+        term = term[2]
+    return _is_shape_call(term) or _is_typeof(term)
 
 
-def _is_bare_var_term(term: tuple) -> bool:
-    node = term[1] if is_node(term) and term[0] == "not" else term
-    return _is_var(node)
+def _plumbing_drift(a1: tuple, a2: tuple) -> bool:
+    """Copies that differ only in plumbing: weak evidence of a drifted business rule.
 
-
-def _weak_shape_drift(kind: str, a1: tuple, a2: tuple) -> bool:
-    """Advisory (LOW) when a drifted pair leans on a runtime type/length check (`isinstance`, `len`, `typeof`)
-    or a bare local flag in `extra_term`, leaving fewer than 2 strong domain terms shared."""
-    t1, t2 = _conjunctive_terms(a1), _conjunctive_terms(a2)
-    shared = t1 & t2
-    if not shared:
-        return False
-    type_shared = [t for t in shared if _is_type_check(t)]
-    non_type_shared = [t for t in shared if not _is_type_check(t)]
-    if type_shared and len(non_type_shared) < 2:
-        return True
-    if kind == "extra_term":
-        extra = (t1 - t2) | (t2 - t1)
-        if extra and all(_is_type_check(t) for t in extra) and len(non_type_shared) < 2:
-            return True
-        if any(_is_bare_var_term(t) for t in shared) and len([t for t in non_type_shared if not _is_bare_var_term(t)]) < 2:
-            return True
-    return False
+    `isinstance(v, Version) and v.inclusive` next to `v.inclusive` is LOW, while a moved bound or a
+    missing field test next to a shared `isinstance` still blocks.
+    """
+    differing = _conjunctive_terms(a1) ^ _conjunctive_terms(a2)
+    return bool(differing) and all(map(_is_plumbing, differing))
 
 
 _LOCAL_LEAF = re.compile(r"^[\w\s<>=!%+\-*/]+$")
@@ -785,21 +759,16 @@ def _is_field_test(term: tuple) -> bool:
 
 
 def _has_literal_cmp(terms: Iterable[tuple]) -> bool:
-    return any(t[0] == "cmp" and len(t) == 4 and t[3][0] == "lit" for t in terms)
+    return any(t[0] == "cmp" and t[3][0] == "lit" for t in terms)
 
 
-def _distinct_call_decisions(c1: _EquivClass, c2: _EquivClass) -> bool:
-    d1 = {m.fragment.decision for m in c1.members}
-    d2 = {m.fragment.decision for m in c2.members}
-    return d1.isdisjoint(d2) and all(d.startswith("call ") for d in d1 | d2)
+def _decisions(c: _EquivClass) -> set[str]:
+    return {m.fragment.decision for m in c.members}
 
 
-def _inverted_flag(c1: _EquivClass, c2: _EquivClass, *, require_literal_cmp: bool = False):
-    # two-term rules share only one term, so either copies outvote the odd one or cross-file rules share a literal comparison
-    if require_literal_cmp:
-        if _distinct_call_decisions(c1, c2):
-            return None
-    elif {m.fragment.decision for m in c1.members}.isdisjoint(m.fragment.decision for m in c2.members):
+def _inverted_flag(c1: _EquivClass, c2: _EquivClass, *, needs_same_decision: bool = True):
+    """Two-field rules with one field negated: `o.ready and not o.hold` vs `o.ready and o.hold`."""
+    if needs_same_decision and _decisions(c1).isdisjoint(_decisions(c2)):
         return None
     drift = _pair_drift(c1, c2, min_shared_terms=1)
     if drift is None or drift[0] != "comparison":
@@ -807,17 +776,27 @@ def _inverted_flag(c1: _EquivClass, c2: _EquivClass, *, require_literal_cmp: boo
     first, second = drift[1]
     t1, t2 = _conjunctive_terms(drift[3]), _conjunctive_terms(drift[4])
     opposite = ("not", first) == second or ("not", second) == first
-    if not (opposite and len(t1) == len(t2) == 2 and all(map(_is_field_test, t1 | t2))):
-        return None
-    if require_literal_cmp and not _has_literal_cmp(t1 | t2):
-        return None
-    return drift
+    return drift if opposite and len(t1) == len(t2) == 2 and all(map(_is_field_test, t1 | t2)) else None
+
+
+def _in_other_files(c1: _EquivClass, c2: _EquivClass) -> bool:
+    return {m.fragment.loc.file for m in c1.members}.isdisjoint(m.fragment.loc.file for m in c2.members)
+
+
+def _lone_two_term_drift(c1: _EquivClass, c2: _EquivClass):
+    """One copy each in two files of a two-field rule with a literal: `verified and balance > 0`.
+
+    With no third copy to outvote the odd one, a negated field or `and` swapped for `or` may just as
+    well be a separate rule (`trial and days < 3` vs `not trial and days < 3`), so the caller reports it as LOW.
+    """
+    drift = _inverted_flag(c1, c2, needs_same_decision=False)
+    if drift is not None and _has_literal_cmp(_conjunctive_terms(drift[3]) | _conjunctive_terms(drift[4])):
+        return drift
+    return _swapped_two_term_connective(c1, c2)
 
 
 def _swapped_two_term_connective(c1: _EquivClass, c2: _EquivClass):
-    """Cross-file 2-term rule with a literal comparison where `and` was swapped with `or`."""
-    if _distinct_call_decisions(c1, c2):
-        return None
+    """`verified and balance > 0` vs `verified or balance > 0`."""
     if {c1.tree[0], c2.tree[0]} != {"and", "or"} or len(c1.tree) != 3 or len(c2.tree) != 3:
         return None
     marks = shared_attribute_marks(c1.tree, c2.tree)
@@ -1025,6 +1004,7 @@ def detect(
             # share at least two names (fields, calls or locals).
             if not shared_history and len(leaves[i] & leaves[j]) < 2:
                 continue
+            lone_two_term = False
             if weak[i] or weak[j]:
                 rule = j if weak[i] else i
                 part = i if weak[i] else j
@@ -1039,16 +1019,11 @@ def detect(
             else:
                 drift = _pair_drift(left, right)
                 fewer, more = sorted((len(homes[i]), len(homes[j])))
-                files_i = {m.fragment.loc.file for m in left.members}
-                files_j = {m.fragment.loc.file for m in right.members}
-                cross_file = files_i.isdisjoint(files_j)
-                if drift is None and not homes[i] & homes[j]:
-                    if fewer == 1 < more:
-                        drift = _inverted_flag(left, right)
-                    elif cross_file and fewer == 1 and more == 1:
-                        drift = _inverted_flag(left, right, require_literal_cmp=True)
-                if drift is None and cross_file and not homes[i] & homes[j]:
-                    drift = _swapped_two_term_connective(left, right)
+                if drift is None and fewer == 1 < more and not homes[i] & homes[j]:
+                    drift = _inverted_flag(left, right)
+                if drift is None and more == 1 and not shared_history and _in_other_files(left, right):
+                    drift = _lone_two_term_drift(left, right)
+                    lone_two_term = drift is not None
             if drift and not shared_history and decisions[i].isdisjoint(decisions[j]) and all(
                 d.startswith("call ") for d in decisions[i] | decisions[j]
             ):
@@ -1070,7 +1045,8 @@ def detect(
                 if (
                     (not shared_history and _other_threshold(drift[0], drift[1]))
                     or _weak_edge(drift[0], drift[1])
-                    or (not shared_history and _weak_shape_drift(drift[0], drift[3], drift[4]))
+                    or (not shared_history and _plumbing_drift(drift[3], drift[4]))
+                    or lone_two_term
                 ):
                     weak_edges.add((i, j))
                 if drift[0] == "extra_term" and not shared_history and _uncertain_branch_drift(left, right):

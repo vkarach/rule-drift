@@ -178,6 +178,17 @@ def _constant_elements(text: str) -> list[tuple] | None:
     return None
 
 
+def _array_includes(fn: Any, args: tuple) -> tuple | None:
+    """JS `['DE', 'AT'].includes(x)` is `x in ('DE', 'AT')`, so it matches `x === 'DE' || x === 'AT'`."""
+    if len(args) != 1 or not (is_node(fn) and len(fn) == 3 and fn[0] == "attr" and fn[2] == "includes"):
+        return None
+    array = fn[1]
+    if not (is_node(array) and len(array) == 2 and array[0] == "opaque" and str(array[1]).lstrip().startswith("[")):
+        return None
+    elements = _constant_elements(str(array[1]))
+    return None if elements is None else _lower_membership(args[0], (elements,))
+
+
 def _is_element_list(node: Any) -> bool:
     if isinstance(node, list):
         return True
@@ -323,29 +334,9 @@ def _canonicalize_raw(node: Any) -> tuple:
         else:
             norm_fn = _canonicalize_raw(fn)
         norm_args = tuple(_canonicalize_raw(a) for a in node[2:])
-        # JS literal array membership: `['SK', 'CZ', 'DE'].includes(x)` -> `x in ('SK', 'CZ', 'DE')`
-        if (
-            len(norm_args) == 1
-            and isinstance(norm_fn, tuple)
-            and len(norm_fn) == 3
-            and norm_fn[0] == "attr"
-            and norm_fn[2] == "includes"
-            and isinstance(norm_fn[1], tuple)
-            and len(norm_fn[1]) == 2
-            and norm_fn[1][0] == "opaque"
-        ):
-            raw_seq = str(norm_fn[1][1]).strip()
-            if raw_seq.startswith(("[", "(")) and raw_seq.endswith(("]", ")")):
-                try:
-                    parsed_seq = literal_eval(raw_seq)
-                except (SyntaxError, ValueError):
-                    parsed_seq = None
-                if (
-                    isinstance(parsed_seq, (list, tuple))
-                    and 1 <= len(parsed_seq) <= 16
-                    and all(isinstance(v, (str, int, float, bool)) or v is None for v in parsed_seq)
-                ):
-                    return _lower_membership(norm_args[0], tuple(_make_lit(v) for v in parsed_seq))
+        membership = _array_includes(norm_fn, norm_args)
+        if membership is not None:
+            return membership
         return (tag, norm_fn, *norm_args)
 
     return (
@@ -879,6 +870,14 @@ def shared_attribute_marks(*trees: tuple) -> dict[str, str]:
     return marks
 
 
+def _receiver_can_be_dropped(node: tuple, names: Mapping[str, str]) -> bool:
+    """`$0.paid` reads as `paid`, unless that hides which object it is: `cookie.name == name`, not `name == name`."""
+    receiver, field = node[1], str(node[2])
+    if not (_is_var(receiver) and str(receiver[1]).startswith("$")) or f".{field}" in names:
+        return False
+    return not any(var != receiver[1] and not var.startswith(".") and shown == field for var, shown in names.items())
+
+
 def render_tree(
     node: tuple,
     *,
@@ -917,22 +916,9 @@ def render_tree(
         return f"{obj}[{idx}]"
     if tag == "attr":
         base = render_tree(node[1], human=human, names=names, num_formats=num_formats)
-        attr_name = str(node[2])
-        if (
-            human
-            and _is_var(node[1])
-            and str(node[1][1]).startswith("$")
-            and f".{attr_name}" not in (names or ())
-            and not (
-                names
-                and any(
-                    k != node[1][1] and not k.startswith(".") and v == attr_name
-                    for k, v in names.items()
-                )
-            )
-        ):
-            return attr_name
-        return f"{base}.{attr_name}"
+        if human and _receiver_can_be_dropped(node, names or {}):
+            return str(node[2])
+        return f"{base}.{node[2]}"
     if tag == "lit":
         vtype, val = node[1], node[2]
         if vtype == "null":
