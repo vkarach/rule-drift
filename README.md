@@ -8,7 +8,7 @@
   <a href="#test-coverage-and-crap-scores"><img src="https://img.shields.io/badge/C.R.A.P.-8.2-93c3a9?style=flat-square&labelColor=282a30" alt="C.R.A.P. score 8.2"></a>
   <br>
   <a href="#quick-start"><img src="https://img.shields.io/badge/Python-3.12%2B-93c3a9?style=flat-square&labelColor=282a30&logo=python&logoColor=white" alt="Python 3.12+"></a>
-  <a href="#rules"><img src="https://img.shields.io/badge/checks-Python_%7C_JavaScript-93c3a9?style=flat-square&labelColor=282a30" alt="Checks Python and JavaScript"></a>
+  <a href="#rules"><img src="https://img.shields.io/badge/checks-Python_%7C_JavaScript_%7C_TypeScript-93c3a9?style=flat-square&labelColor=282a30" alt="Checks Python, JavaScript and TypeScript"></a>
   <a href="#commands"><img src="https://img.shields.io/badge/report-SARIF_2.1.0-93c3a9?style=flat-square&labelColor=282a30" alt="SARIF 2.1.0 report"></a>
   <a href="#reproducibility"><img src="https://img.shields.io/badge/reproducible-byte_for_byte-93c3a9?style=flat-square&labelColor=282a30" alt="Reproducible byte for byte"></a>
   <a href="#reproducibility"><img src="https://img.shields.io/badge/Docker-ready-93c3a9?style=flat-square&labelColor=282a30&logo=docker&logoColor=white" alt="Docker ready"></a>
@@ -111,7 +111,7 @@ Without installing: `uv run ruledrift ...` from this folder, or Docker (see [Rep
 | ✓ PASSED | 0 | no problem at or above the `fail_on` level |
 | ✗ BLOCKED | 1 | a rule was violated, the patch must not be merged |
 | INCOMPLETE CHECK | 2 | some files could not be read, or a condition could not be analysed (`critical`); the rest was checked, this is not a pass |
-| ! NOT CHECKED | 2 | the check could not run: wrong path, no Python or JavaScript files, bad config, unknown git revision |
+| ! NOT CHECKED | 2 | the check could not run: wrong path, no Python, JavaScript or TypeScript files, bad config, unknown git revision |
 
 ## Rules
 
@@ -304,7 +304,7 @@ uv run python tools/smoke.py
 
 Runs every example and odd inputs — empty folder, syntax error, a file not in UTF-8, an unreadable
 file, a bad config, git with `--base` — and compares exit codes and output with the expected ones.
-The odd inputs are created in a temporary folder. Exit 0 means all 58 cases behave as expected.
+The odd inputs are created in a temporary folder. Exit 0 means all 57 cases behave as expected.
 
 ```
 uv run python tools/corpus.py [--seed N]       # ~540 generated projects, correct code and copies
@@ -364,8 +364,6 @@ measures what is detected, not false alarms on correct code.
   Recognized limitations are listed under `analysis_notes` in JSON and in the console.
   The JavaScript adapter supports returns, arrow functions, guards, `if`/`else` boolean returns,
   conditional returns and action branches.
-- In JavaScript, a copy that destructures its fields (`({ paid }) => ...`) is not matched with a copy
-  that reads them as `order.paid`.
 - Drift covers a missing or extra term, a differing comparison, a negated term and a near-identical
   string (`"pending"` vs `"pendng"`). Between two-term rules, different strings and a negated term
   are separate cases, unless the strings are near-identical or several copies outvote the odd one.
