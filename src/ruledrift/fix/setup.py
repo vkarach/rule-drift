@@ -176,7 +176,7 @@ def _connect(name: str) -> bool:
         if tty and input(f"Not signed in to {tool}. Sign in now? (Enter = yes, n = later): ").strip().lower() not in ("n", "no"):
             if tool == "gemini":
                 print("Gemini opens: choose 'Login with Google', finish in the browser, then type /quit")
-            subprocess.run(shlex.split(login))
+            subprocess.run(providers.command(shlex.split(login)))
             if status(name, settings.load().keys)[0]:
                 print(green(f"✓ {label} is ready. Now run: ruledrift fix"))
                 return True

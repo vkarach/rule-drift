@@ -17,6 +17,12 @@ Ask = Callable[[str, str], str]
 TIMEOUT = 600
 
 
+def command(argv: list[str]) -> list[str]:
+    """argv with the program's full path: on Windows `claude` is `claude.cmd`, which starts only by full path."""
+    path = shutil.which(argv[0])
+    return [path, *argv[1:]] if path else argv
+
+
 @dataclass(frozen=True)
 class Api:
     url: str
@@ -49,10 +55,10 @@ def signed_in(name: str) -> bool | None:
         return False
     try:
         if tool == "claude":
-            done = subprocess.run([tool, "auth", "status"], capture_output=True, text=True, timeout=20)
+            done = subprocess.run(command([tool, "auth", "status"]), capture_output=True, text=True, timeout=20)
             return done.returncode == 0 and '"loggedIn": true' in done.stdout
         if tool == "codex":
-            return subprocess.run([tool, "login", "status"], capture_output=True, timeout=20).returncode == 0
+            return subprocess.run(command([tool, "login", "status"]), capture_output=True, timeout=20).returncode == 0
     except (OSError, subprocess.TimeoutExpired):
         return None
     home = Path(os.environ.get("GEMINI_CLI_HOME", Path.home())) / ".gemini"  # gemini keeps its Google login here
@@ -118,8 +124,8 @@ def _cli(argv: list[str], model: str) -> Ask:
     def ask(system: str, prompt: str) -> str:
         # an empty folder as cwd: the tool sees only what we send
         with tempfile.TemporaryDirectory(prefix="ruledrift-ask-") as empty:
-            done = subprocess.run(argv, input=f"{system}\n\n{prompt}", capture_output=True, text=True,
-                                  cwd=empty, timeout=TIMEOUT)
+            done = subprocess.run(command(argv), input=f"{system}\n\n{prompt}", capture_output=True,
+                                  encoding="utf-8", errors="replace", cwd=empty, timeout=TIMEOUT)
         if done.returncode != 0:
             raise RuntimeError(f"{argv[0]} failed ({done.returncode}); is it signed in? run `{LOGIN[argv[0]]}` "
                                f"once. {done.stderr.strip()[-300:]}")

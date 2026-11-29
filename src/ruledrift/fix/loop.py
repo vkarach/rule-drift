@@ -20,7 +20,7 @@ from ..parsing import EXTENSIONS
 from ..report.agent_report import to_agent
 from ..report.text_report import verdict
 from ..model import RISK_ORDER, Finding
-from . import html_diff
+from . import html_diff, providers
 
 OUT = "ruledrift-out"
 BACKUP = "fix-backup.json"  # {path: original text, or null for a file the fix created}
@@ -217,7 +217,8 @@ def _tests(command: str | None, cwd: Path) -> tuple[str, str]:
     if shutil.which(argv[0]) is None:  # a missing tool is not a failing test
         return f"not run ({argv[0]} not found)", ""
     try:
-        done = subprocess.run(argv, cwd=cwd, capture_output=True, text=True, timeout=300)
+        done = subprocess.run(providers.command(argv), cwd=cwd, capture_output=True, encoding="utf-8",
+                              errors="replace", timeout=300)
     except (OSError, subprocess.TimeoutExpired) as exc:
         return "FAIL", str(exc)
     return ("PASS" if done.returncode == 0 else "FAIL"), done.stdout + done.stderr
