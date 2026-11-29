@@ -1,0 +1,87 @@
+name: RuleDrift
+description: Block pull requests whose copied business rules drift apart
+author: vkarach
+
+branding:
+  icon: git-pull-request
+  color: orange
+
+inputs:
+  path:
+    description: >-
+      Project folder to check, relative to the repository root. Keep "." when
+      upload-sarif is on: SARIF paths are written relative to this folder.
+    default: "."
+  config:
+    description: Path to ruledrift.toml (default — the one in the project folder)
+    default: ""
+  base:
+    description: >-
+      Judge only findings touched since this git revision. Empty — the pull
+      request base commit on pull_request events, the whole project otherwise.
+      The checkout needs that commit, so use fetch-depth 0.
+    default: ""
+  upload-sarif:
+    description: >-
+      Send report.sarif to GitHub code scanning. Needs the security-events: write
+      permission, which pull requests from forks do not get.
+    default: "true"
+  out:
+    description: Folder for report.json and report.sarif
+    default: ruledrift-out
+
+outputs:
+  exit-code:
+    description: 0 — passed, 1 — blocked by fail_on, 2 — analysis incomplete
+    value: ${{ steps.check.outputs.exit-code }}
+  sarif:
+    description: Path to report.sarif
+    value: ${{ steps.check.outputs.sarif }}
+
+runs:
+  using: composite
+  steps:
+    - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      with:
+        version: "0.13.10"
+        python-version: "3.12"
+
+    - name: Run ruledrift check
+      id: check
+      shell: bash
+      env:
+        RD_PATH: ${{ inputs.path }}
+        RD_CONFIG: ${{ inputs.config }}
+        RD_BASE: ${{ inputs.base || github.event.pull_request.base.sha }}
+        RD_OUT: ${{ inputs.out }}
+        # keep the tool's own environment out of the checked repository
+        UV_PROJECT_ENVIRONMENT: ${{ runner.temp }}/ruledrift-venv
+      run: |
+        args=(check "$RD_PATH" --out "$RD_OUT")
+        [ -n "$RD_CONFIG" ] && args+=(--config "$RD_CONFIG")
+        [ -n "$RD_BASE" ] && args+=(--base "$RD_BASE")
+        set +e
+        uv run --locked --no-dev --project "$GITHUB_ACTION_PATH" ruledrift "${args[@]}" | tee "$RUNNER_TEMP/ruledrift.txt"
+        code=${PIPESTATUS[0]}
+        set -e
+        {
+          echo "### RuleDrift"
+          echo '```'
+          cat "$RUNNER_TEMP/ruledrift.txt"
+          echo '```'
+        } >> "$GITHUB_STEP_SUMMARY"
+        echo "exit-code=$code" >> "$GITHUB_OUTPUT"
+        echo "sarif=$RD_OUT/report.sarif" >> "$GITHUB_OUTPUT"
+
+    - name: Upload to code scanning
+      if: inputs.upload-sarif == 'true' && hashFiles(steps.check.outputs.sarif) != ''
+      uses: github/codeql-action/upload-sarif@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
+      with:
+        sarif_file: ${{ steps.check.outputs.sarif }}
+        category: ruledrift
+
+    - name: Verdict
+      shell: bash
+      env:
+        CODE: ${{ steps.check.outputs.exit-code }}
+      run: exit "$CODE"
