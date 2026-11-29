@@ -167,6 +167,11 @@ fail_on = "MEDIUM"   # lowest risk that blocks the merge
 ignore = []          # finding ids a person accepted as intentional copies
 ```
 
+With `--base` the settings come from that revision, so a patch cannot relax the check that judges it.
+A changed `ruledrift.toml` is reported. `--config <file>` is used as given.
+
+Files saved as UTF-16 or UTF-32 are not read, and the check ends as incomplete.
+
 ## Use with an AI coding agent
 
 ```

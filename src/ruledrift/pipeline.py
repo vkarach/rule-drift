@@ -1,6 +1,7 @@
 import errno
 import hashlib
 from collections import Counter, defaultdict
+from collections.abc import Sequence
 from dataclasses import replace
 from pathlib import Path
 
@@ -19,6 +20,7 @@ def run(
     base: str | None = None,
     cache: Cache | None = None,
     on_unreadable: OnError = lambda path, exc: None,
+    headlines: Sequence[str] = (),
 ) -> Report:
     folder = project_dir(root)
     commit = changes.resolve(folder, base) if base else ""
@@ -41,7 +43,7 @@ def run(
         except OSError as exc:
             cannot_read(rel, exc)
             continue
-        if source.startswith((b"\xff\xfe", b"\xfe\xff")):  # parsed as bytes it yields nothing and would pass
+        if _is_wide(source):  # parsed as bytes it yields nothing and would pass
             cannot_read(rel, OSError(errno.EILSEQ, "file is UTF-16 or UTF-32, save it as UTF-8"))
             continue
         files_read += 1
@@ -74,9 +76,15 @@ def run(
         skipped=skipped,
         unreadable=sorted(unreadable),
         base=commit,
-        analysis_notes=sorted(set(notes)),
+        analysis_notes=[*headlines, *sorted(set(notes))],
         coverage=coverage,
     )
+
+
+def _is_wide(source: bytes) -> bool:
+    # without a byte order mark, only the high share of NUL bytes tells UTF-16 and UTF-32 apart from UTF-8
+    marks = (b"\xff\xfe", b"\xfe\xff", b"\x00\x00\xfe\xff")
+    return source.startswith(marks) or source.count(0) * 5 > len(source)
 
 
 def _extract(language: str, file: str, source: bytes) -> tuple[list[Fragment], bool, list[str]]:

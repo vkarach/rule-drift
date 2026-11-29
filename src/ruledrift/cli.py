@@ -42,10 +42,9 @@ def main(argv: list[str] | None = None) -> int:
             return _compare(args)
         if not args.path.exists():
             raise FileNotFoundError(f"path does not exist: {args.path}")
-        cfg = (_base_config(args.path, args.base) if args.base and args.config is None
-               else config_mod.load(args.path, args.config))
+        cfg, headlines = config_mod.for_check(args.path, args.config, args.base)
         cache = None if args.no_cache or args.verify_repro else Cache(project_dir(args.path), cfg)
-        report = pipeline.run(args.path, cfg, args.base, cache, on_unreadable=_cannot_read)
+        report = pipeline.run(args.path, cfg, args.base, cache, _cannot_read, headlines)
         if args.experiment:  # runs project code, so only on request
             report.experiment = run_experiment(args.path, report.findings)
         if cache:
@@ -99,18 +98,6 @@ def _write_utf8(*streams) -> None:
 
 def _cannot_read(path: str, exc: OSError) -> None:
     print(f"ruledrift: error: cannot read {path}: {exc.strerror}", file=sys.stderr)
-
-
-def _base_config(path: Path, base: str) -> config_mod.Config:
-    """Settings as they were in the base revision: a patch must not be able to relax its own gate."""
-    folder = project_dir(path)
-    name = config_mod.CONFIG_NAME
-    found = changes.files_at(folder, changes.resolve(folder, base), lambda paths: [p for p in paths if p == name])
-    text = found[0][1].decode("utf-8") if found else None
-    current = folder / name
-    if current.is_file() and current.read_text(encoding="utf-8") != (text or ""):
-        print(f"ruledrift: note: {name} differs from {base}; the {base} version is used", file=sys.stderr)
-    return config_mod.parse(text, f"{base}:{name}") if text is not None else config_mod.Config()
 
 
 def _save(cache: Cache) -> None:
