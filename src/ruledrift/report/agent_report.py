@@ -1,11 +1,16 @@
 """Compact plain text for an AI coding agent: never colored, same input gives the same bytes."""
-from ..model import Report
+from ..model import RISK_ORDER, Finding, Report
 from .text_report import _title, split, verdict
 
 
 def _at(f) -> str:
     return ", ".join(
         f"{c.loc.file}:{c.loc.start_line}" + (f" ({c.symbol})" if c.symbol else "") for c in f.locations)
+
+
+def _blocks(f: Finding, fail_on: str) -> bool:
+    """True when this finding alone is enough to fail the gate."""
+    return not f.ignored and RISK_ORDER[f.risk] > RISK_ORDER[fail_on]
 
 
 def to_agent(report: Report, fail_on: str = "MEDIUM") -> str:
@@ -25,6 +30,7 @@ def to_agent(report: Report, fail_on: str = "MEDIUM") -> str:
         lines += [f"  difference: {d}" for d in f.difference]
         if f.hint:
             lines.append(f"  fix: {f.hint}")
+        lines.append("  gate: blocks" if _blocks(f, fail_on) else f"  gate: below {fail_on}")
     if (e := report.experiment) and e.paths:
         missed = [p.name for p in e.paths if p.after_one_edit != "PASS"]
         lines.append(f"experiment: require {e.attribute}; one edit in {e.target} misses "
