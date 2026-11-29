@@ -19,10 +19,12 @@ from ..config import Config
 from ..parsing import EXTENSIONS
 from ..report.agent_report import to_agent
 from ..model import RISK_ORDER, Finding
+from . import html_diff
 
 OUT = "ruledrift-out"
 BACKUP = "fix-backup.json"  # {path: original text, or null for a file the fix created}
 DIFF = "fix.diff"
+HTML = "fix.html"  # the same changes, readable in a browser
 
 SYSTEM = """You fix code that a static checker blocked. The checker found copies of one business rule
 that drifted apart. Do what each `fix:` line says: make the copies agree and keep the rule in ONE
@@ -130,6 +132,8 @@ def repair(root: Path, cfg: Config, ask: Callable[[str, str], str], tries: int =
         out.mkdir(exist_ok=True)
         (out / BACKUP).write_text(json.dumps(saved, ensure_ascii=False, indent=1), encoding="utf-8")
         (out / DIFF).write_text(diff, encoding="utf-8", newline="\n")
+        (out / HTML).write_text(html_diff.render({n: (saved[n], t) for n, t in changed.items()},
+                                                 f"ruledrift fix · {root.resolve().name}"), encoding="utf-8")
     ok = reason.startswith(("passed", "nothing"))
     return Result(ok, reason, steps, diff, changed, scope, saved, len(targets))
 

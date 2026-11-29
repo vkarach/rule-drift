@@ -132,6 +132,8 @@ def run(action: list[str]) -> int:
 
 def _menu(mine: settings.Settings) -> str | None:
     now = (mine.provider or "").split(":")[0]
+    if not mine.provider:
+        print("First run: choose which AI fixes the code. Change it later with `ruledrift config`.\n")
     print("Which AI fixes the code?\n")
     for n, (name, label, _) in enumerate(CHOICES, 1):
         ok, text = status(name, mine.keys)

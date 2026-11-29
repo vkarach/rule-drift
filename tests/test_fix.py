@@ -50,6 +50,7 @@ def test_a_good_answer_passes_and_can_be_undone(project):
     assert set(result.changed) == {"loans.py"} and "+def _can_apply" in result.diff
     assert (project / "loans.py").read_text() == SHARED  # written in place
     assert (project / loop.OUT / loop.DIFF).read_text() == result.diff
+    assert "_can_apply" in (project / loop.OUT / loop.HTML).read_text()
     assert loop.undo(project) == ["loans.py"]
     assert (project / "loans.py").read_bytes() == before
     assert not (project / loop.OUT / loop.BACKUP).exists()
@@ -99,7 +100,7 @@ def test_cli_asks_and_undoes_unless_apply(project, tmp_path, monkeypatch, capsys
     monkeypatch.setattr(providers, "get", lambda spec, keys=None: lambda system, prompt: _answer(SHARED))
     assert cli.main(["fix", str(project), "--provider", "claude-cli"]) == 0  # no terminal: nobody to ask
     out = capsys.readouterr()
-    assert "✓ FIXED — 1 problem, 1 try" in out.out and "fix.diff" in out.out and "undone" in out.out
+    assert "✓ FIXED — 1 problem, 1 try" in out.out and "fix.html" in out.out and "undone" in out.out
     assert "fixing with Claude" in out.out and "tests    not set" in out.out and out.err == ""
     assert (project / "loans.py").read_text() == before
     assert cli.main(["fix", str(project), "--provider", "claude-cli", "--apply"]) == 0
@@ -122,7 +123,7 @@ def test_settings_file_gives_provider_key_and_apply(tmp_path, monkeypatch, capsy
     (project / "loans.py").write_text((EXAMPLE / "loans.py").read_text())
     mine = tmp_path / "fix.toml"
     monkeypatch.setenv("RULEDRIFT_FIX_CONFIG", str(mine))
-    assert cli.main(["config"]) == 0 and "provider = \"claude-cli\"" in mine.read_text()
+    assert cli.main(["config"]) == 0 and "provider" in mine.read_text()
     assert oct(mine.stat().st_mode & 0o777) == "0o600"
     mine.write_text('provider = "deepseek"\napply = true\n[keys]\ndeepseek = "sk-test"\n')
     seen = {}

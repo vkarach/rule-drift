@@ -147,8 +147,7 @@ def _fix(args: argparse.Namespace) -> int:
         return 0
     mine = settings.load()
     provider = args.provider or mine.provider
-    if not provider and sys.stdin.isatty():
-        print("First run: choose which AI fixes the code. You can change it later with `ruledrift config`.\n")
+    if not provider:  # first run: the menu, when there is a person to ask
         setup.run([])
         mine = settings.load()
         provider = mine.provider
@@ -195,7 +194,7 @@ def _fix(args: argparse.Namespace) -> int:
     print(setup.green("✓ FIXED") + f" — {count}")
     if not result.changed:
         return 0
-    diff_path = (root / loop.OUT / loop.DIFF).resolve()
+    diff_path = (root / loop.OUT / loop.HTML).resolve()
     try:
         shown = str(diff_path.relative_to(Path.cwd()))
     except ValueError:

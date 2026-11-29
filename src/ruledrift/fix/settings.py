@@ -13,7 +13,7 @@ TEMPLATE = '''# ruledrift fix: your own settings, not part of any project
 # provider: claude-cli, gemini-cli, codex-cli (your login, no key)
 #           anthropic, openai, gemini, deepseek (API key below or in the environment)
 # a model can be named after a colon: "deepseek:deepseek-reasoner"
-provider = "claude-cli"
+# provider = "claude-cli"   (or run `ruledrift config` to choose from a menu)
 tries = 3          # model answers at most
 apply = false      # true: write a passing fix into the project without asking for --apply
 # test = "pytest -q"   # default: test_command from experiment.toml
