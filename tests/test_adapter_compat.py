@@ -55,7 +55,7 @@ def test_dev_b_exact_registration_tuples_case6_duplicate_and_drift():
     ])
     assert len(drift) == 1
     assert drift[0].rule == "RD002"
-    assert drift[0].risk == "HIGH"
+    assert drift[0].risk == "LOW"  # another age limit: reported, not blocking
     assert drift[0].difference[0] == (
         "comparison differs: age >= 18 (registration.py:5) vs age >= 21 (registration.py:9)"
     )

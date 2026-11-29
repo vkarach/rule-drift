@@ -74,9 +74,37 @@ def test_numeric_comparison_drift_reaches_detector():
     [finding] = detect(fragments)
 
     assert finding.rule == "RD002"
-    assert finding.risk == "HIGH"
+    assert finding.risk == "LOW"  # 18 vs 21 may be two rules, reported without blocking
     assert finding.locations == tuple(fragments)
     assert "18" in finding.difference[0] and "21" in finding.difference[0]
+
+
+def _drift(source: bytes):
+    return detect(extract("rules.py", parse("python", source), source))
+
+
+def test_other_age_limit_is_another_rule_not_blocking():
+    [finding] = _drift(b"""def can_buy_beer_sk(c):
+    return c.verified and not c.banned and c.age >= 18
+
+
+def can_buy_beer_us(c):
+    return c.verified and not c.banned and c.age >= 21
+""")
+
+    assert (finding.rule, finding.risk) == ("RD002", "LOW")
+
+
+@pytest.mark.parametrize("limit", [b"> 30", b">= 31", b"<= 30"])
+def test_boundary_drift_of_the_same_limit_still_blocks(limit):
+    [finding] = _drift(b"""def can_borrow(c):
+    return c.verified and not c.banned and c.age >= 30
+
+
+def can_lend(c):
+    return c.verified and not c.banned and c.age """ + limit + b"\n")
+
+    assert (finding.rule, finding.risk) == ("RD002", "HIGH")
 
 
 def test_multiline_condition_keeps_utf8_byte_offsets_and_ignores_comments():
