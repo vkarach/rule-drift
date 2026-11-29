@@ -1,6 +1,8 @@
 import hashlib
+import hmac
 import json
 import os
+import secrets
 from dataclasses import asdict
 from importlib.metadata import version
 from pathlib import Path
@@ -73,8 +75,33 @@ def _code_hash() -> str:
 
 
 def _checksum(entry: dict) -> str:
+    # keyed: a patch can ship its own .ruledrift_cache, but cannot sign it without this user's key
     body = {key: value for key, value in entry.items() if key != "checksum"}
-    return hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()
+    return hmac.new(_key(), json.dumps(body, sort_keys=True).encode(), hashlib.sha256).hexdigest()
+
+
+_KEY: bytes | None = None
+
+
+def _key() -> bytes:
+    global _KEY
+    if _KEY is None:
+        home = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "ruledrift"
+        path = home / "cache-key"
+        try:
+            _KEY = path.read_bytes()
+            if len(_KEY) < 32:
+                raise OSError("short key")
+        except OSError:
+            _KEY = secrets.token_bytes(32)
+            try:
+                home.mkdir(parents=True, exist_ok=True)
+                fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+                with os.fdopen(fd, "wb") as out:
+                    out.write(_KEY)
+            except OSError:
+                pass  # no place to keep a key: this run's cache is simply never reused
+    return _KEY
 
 
 def _fragment(data: dict) -> Fragment:

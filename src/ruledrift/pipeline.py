@@ -1,3 +1,4 @@
+import errno
 import hashlib
 from collections import Counter, defaultdict
 from dataclasses import replace
@@ -39,6 +40,9 @@ def run(
             source = path.read_bytes()
         except OSError as exc:
             cannot_read(rel, exc)
+            continue
+        if source.startswith((b"\xff\xfe", b"\xfe\xff")):  # parsed as bytes it yields nothing and would pass
+            cannot_read(rel, OSError(errno.EILSEQ, "file is UTF-16 or UTF-32, save it as UTF-8"))
             continue
         files_read += 1
         content = hashlib.sha256(source)
