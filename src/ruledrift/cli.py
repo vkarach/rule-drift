@@ -163,13 +163,7 @@ def _fix(args: argparse.Namespace) -> int:
     test = args.test or mine.test
     if test is None and (spec := load_spec(root)) is not None:
         test = spec.test_command
-    base = None
-    if not args.all:
-        try:
-            changes.resolve(root, "HEAD")
-            base = "HEAD"
-        except Exception:  # not a git repository or no commit yet: every problem
-            pass
+    base = None if args.all else _head_or_none(root)
     who = setup.LABELS.get(provider.split(":")[0], provider)
     asked: list[list[str]] = []
 
@@ -207,33 +201,14 @@ def _fix(args: argparse.Namespace) -> int:
         print("   next     another AI: ruledrift config · more tries: ruledrift fix --tries 5")
         return 1
     for opinion in result.opinions:
-        where = ", ".join(f"{c.loc.file}:{c.loc.start_line}" for c in opinion.finding.locations)
-        print()
-        if opinion.kind == "NOT A PROBLEM":
-            print(setup.yellow(f"   ? {who} thinks this is not a problem") + f"  [{opinion.finding.rule}]")
-            print(f"     where    {where}")
-            print(f"     why      {opinion.why}")
-            print(f'     if so    add to ruledrift.toml: ignore = ["{opinion.finding.id}"]   (you decide, not the AI)')
-        else:
-            print(setup.red(f"   ✗ {who} cannot fix this") + f"  [{opinion.finding.rule}]")
-            print(f"     where    {where}")
-            print(f"     why      {opinion.why}")
-            print("     next     fix it by hand, then: ruledrift check")
+        _print_opinion(opinion, who)
     if partial and not result.changed:
         return 1
     if partial:
         print()
     if not result.changed:
         return 0
-    diff_path = (root / loop.OUT / loop.HTML).resolve()
-    try:
-        shown = str(diff_path.relative_to(Path.cwd()))
-    except ValueError:
-        shown = str(diff_path)
-    tests = result.steps[-1].tests
-    print("   changed  " + ", ".join(setup.link(root / name, name) for name in sorted(result.changed)))
-    print(f"   changes  {setup.link(diff_path, shown)}  (Ctrl+click to open)")
-    print(f"   tests    {tests}" if test else '   tests    not set  (ruledrift config test "pytest -q")')
+    _print_changes(root, result, test)
     keep = args.apply or mine.apply
     if not keep and sys.stdin.isatty():
         try:
@@ -246,6 +221,47 @@ def _fix(args: argparse.Namespace) -> int:
         loop.undo(root, result.saved)
         print("undone · files are as before" + ("" if sys.stdin.isatty() else " · keep a fix with --apply"))
     return 0 if result.fixed else 1
+
+
+def _head_or_none(root: Path) -> str | None:
+    """HEAD when the project has git history; otherwise None, and every problem is fixed."""
+    try:
+        changes.resolve(root, "HEAD")
+    except Exception:  # not a git repository or no commit yet
+        return None
+    return "HEAD"
+
+
+def _print_opinion(opinion, who: str) -> None:
+    """The model answered NOT A PROBLEM or CANNOT FIX: show where, why, and what a person does next."""
+    from .fix import setup
+
+    where = ", ".join(f"{c.loc.file}:{c.loc.start_line}" for c in opinion.finding.locations)
+    print()
+    if opinion.kind == "NOT A PROBLEM":
+        print(setup.yellow(f"   ? {who} thinks this is not a problem") + f"  [{opinion.finding.rule}]")
+        print(f"     where    {where}")
+        print(f"     why      {opinion.why}")
+        print(f'     if so    add to ruledrift.toml: ignore = ["{opinion.finding.id}"]   (you decide, not the AI)')
+    else:
+        print(setup.red(f"   ✗ {who} cannot fix this") + f"  [{opinion.finding.rule}]")
+        print(f"     where    {where}")
+        print(f"     why      {opinion.why}")
+        print("     next     fix it by hand, then: ruledrift check")
+
+
+def _print_changes(root: Path, result, test: str | None) -> None:
+    """Changed files and the diff page, as clickable links, and the test result."""
+    from .fix import loop, setup
+
+    diff_path = (root / loop.OUT / loop.HTML).resolve()
+    try:
+        shown = str(diff_path.relative_to(Path.cwd()))
+    except ValueError:
+        shown = str(diff_path)
+    print("   changed  " + ", ".join(setup.link(root / name, name) for name in sorted(result.changed)))
+    print(f"   changes  {setup.link(diff_path, shown)}  (Ctrl+click to open)")
+    print(f"   tests    {result.steps[-1].tests}" if test else '   tests    not set  (ruledrift config test "pytest -q")')
 
 
 def _write_utf8(*streams) -> None:
