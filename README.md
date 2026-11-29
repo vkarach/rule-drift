@@ -196,7 +196,9 @@ change `ruledrift.toml`: the settings of the original project are used.
 | `claude-cli`, `gemini-cli`, `codex-cli` | your own login in that command line tool, no key |
 | `anthropic`, `openai`, `gemini`, `deepseek` | `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `DEEPSEEK_API_KEY` |
 
-`ruledrift config` shows a menu: pick a number, paste a key if it asks (it stays hidden).
+`ruledrift config` shows a menu: every AI with a green ✓ when it is connected or a red ✗ with
+the steps to connect it, and the settings `tries`, `apply`, `test`. Pick a number; a key you paste
+stays hidden. One command works too: `ruledrift config tries 5`, `ruledrift config apply yes`.
 `ruledrift config gemini-cli` switches in one command, `ruledrift config edit` opens the file
 `~/.config/ruledrift/fix.toml` (readable only by you, never in a project): `provider`, `tries`,
 `apply`, `test` and `[keys]`. An environment variable wins over a saved key.

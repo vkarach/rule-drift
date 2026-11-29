@@ -126,8 +126,9 @@ def test_saved_key_is_used_when_the_environment_has_none(monkeypatch):
 def test_config_switches_provider_with_one_command(tmp_path, monkeypatch):
     mine = tmp_path / "fix.toml"
     monkeypatch.setenv("RULEDRIFT_FIX_CONFIG", str(mine))
-    assert cli.main(["config", "gemini-cli"]) == 0
-    assert cli.main(["config", "deepseek:deepseek-reasoner"]) == 0
+    monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
+    cli.main(["config", "gemini-cli"])
+    assert cli.main(["config", "deepseek:deepseek-reasoner"]) == 1  # chosen, but no key yet
     from ruledrift.fix import settings
     assert settings.load().provider == "deepseek:deepseek-reasoner"
     assert oct(mine.stat().st_mode & 0o777) == "0o600"
@@ -141,3 +142,35 @@ def test_saved_values_survive_a_rewrite(tmp_path, monkeypatch):
     want = settings.Settings("openai:gpt-4.1", 5, True, 'pytest -q "a b"', {"openai": 'sk-"x'})
     settings.save(want)
     assert settings.load() == want
+
+
+def test_menu_status_marks_what_is_connected(tmp_path, monkeypatch):
+    from ruledrift.fix import setup
+    monkeypatch.setenv("RULEDRIFT_FIX_CONFIG", str(tmp_path / "fix.toml"))
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-env")
+    assert setup.status("openai", {}) == (False, "no key")
+    assert setup.status("openai", {"openai": "sk-x"}) == (True, "key saved")
+    assert setup.status("deepseek", {}) == (True, "key in DEEPSEEK_API_KEY")
+    monkeypatch.setattr(setup.shutil, "which", lambda tool: None)
+    assert setup.status("gemini-cli", {}) == (False, "not installed")
+
+
+def test_choosing_an_api_without_a_key_lists_the_steps(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("RULEDRIFT_FIX_CONFIG", str(tmp_path / "fix.toml"))
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    assert cli.main(["config", "openai"]) == 1
+    out = capsys.readouterr().out
+    assert "OpenAI is not connected" in out and "platform.openai.com/api-keys" in out and "3. paste" in out
+
+
+def test_settings_change_with_one_command(tmp_path, monkeypatch, capsys):
+    from ruledrift.fix import settings
+    monkeypatch.setenv("RULEDRIFT_FIX_CONFIG", str(tmp_path / "fix.toml"))
+    assert cli.main(["config", "tries", "5"]) == 0 and settings.load().tries == 5
+    assert cli.main(["config", "apply", "yes"]) == 0 and settings.load().apply is True
+    assert cli.main(["config", "test", "pytest -q"]) == 0 and settings.load().test == "pytest -q"
+    assert cli.main(["config", "test"]) == 0 and settings.load().test is None
+    assert cli.main(["config", "tries", "99"]) == 2 and settings.load().tries == 5
+    capsys.readouterr()
+    assert cli.main(["config", "tries"]) == 0 and "tries = 5" in capsys.readouterr().out
