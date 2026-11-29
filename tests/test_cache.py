@@ -43,7 +43,7 @@ def check(project: Path, *extra: str) -> bytes:
 
 
 def cache_file(project: Path) -> Path:
-    return project / ".ruledrift_cache" / "fragments.json"
+    return cache.folder_for(project) / "fragments.json"
 
 
 def test_second_run_parses_nothing_and_writes_the_same_report(project, parsed, capsys):
@@ -111,25 +111,20 @@ def test_damaged_entry_is_parsed_again(project, parsed, damage):
     assert parsed == ["a.py"]
 
 
-def test_cache_folder_ignores_itself_in_git(project, parsed):
-    check(project)
-    assert (project / ".ruledrift_cache" / ".gitignore").read_text(encoding="utf-8") == "*\n"
-
-
 @pytest.mark.parametrize("flag", ["--no-cache", "--verify-repro"])
 def test_cache_is_not_touched(project, flag):
     out = project.parent / "out"
     assert main(["check", str(project), "--out", str(out), flag]) == 0
-    assert not (project / ".ruledrift_cache").exists()
+    assert not cache.folder_for(project).exists()
 
 
 def test_cache_that_cannot_be_written_only_warns(project, parsed, capsys):
-    (project / ".ruledrift_cache").write_text("not a folder", encoding="utf-8")
+    cache.folder_for(project).write_text("not a folder", encoding="utf-8")
     check(project)
     assert "cache not saved" in capsys.readouterr().err
 
 
-def test_single_file_uses_the_cache_next_to_it(project, parsed):
+def test_single_file_uses_the_cache_of_its_folder(project, parsed):
     check(project / "a.py")
     parsed.clear()
     check(project / "a.py")
@@ -139,4 +134,4 @@ def test_single_file_uses_the_cache_next_to_it(project, parsed):
 
 def test_pipeline_without_a_cache_writes_nothing(project, parsed):
     pipeline.run(project, pipeline.Config())
-    assert not (project / ".ruledrift_cache").exists()
+    assert not cache.folder_for(project).exists()

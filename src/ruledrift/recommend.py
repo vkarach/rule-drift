@@ -995,8 +995,10 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if not args.path.exists():
             raise FileNotFoundError(f"path does not exist: {args.path}")
-        cfg = config_mod.load(args.path, args.config)
-        report = pipeline.run(args.path, cfg, args.base)
+        cfg, headlines = config_mod.for_check(args.path, args.config, args.base)
+        for line in headlines:
+            print(f"ruledrift: warning: {line}", file=sys.stderr)
+        report = pipeline.run(args.path, cfg, args.base, headlines=headlines)
         recs = recommend_report(
             report,
             root=args.path,

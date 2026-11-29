@@ -9,14 +9,24 @@ from . import __version__
 from .config import Config
 from .model import Fragment, Location
 
-FOLDER = ".ruledrift_cache"
 FILE = "fragments.json"
 GRAMMARS = ("tree-sitter", "tree-sitter-javascript", "tree-sitter-python")
 
 
+def folder_for(project: Path) -> Path:
+    base = os.environ.get("RULEDRIFT_CACHE_DIR")
+    if not base:
+        shared = os.environ.get("LOCALAPPDATA" if os.name == "nt" else "XDG_CACHE_HOME", "")
+        base = Path(shared if os.path.isabs(shared) else Path.home() / ".cache") / "ruledrift"
+    key = hashlib.sha256(str(project.resolve()).encode("utf-8", "surrogateescape")).hexdigest()
+    return Path(base) / key[:16]
+
+
 class Cache:
     def __init__(self, project: Path, config: Config) -> None:
-        self.folder = project / FOLDER
+        self.folder = folder_for(project)
+        # whoever writes the checked code must not be able to write the cache
+        self.trusted = not self.folder.resolve().is_relative_to(project.resolve())
         self.fingerprint = _fingerprint(config)
         self.reused = 0
         self.parsed = 0
@@ -37,14 +47,17 @@ class Cache:
         self._current[file] = {**entry, "checksum": _checksum(entry)}
 
     def save(self) -> None:
-        self.folder.mkdir(exist_ok=True)
-        (self.folder / ".gitignore").write_text("*\n", encoding="utf-8", newline="\n")
+        if not self.trusted:
+            raise OSError(f"{self.folder} is inside the checked folder")
+        self.folder.mkdir(parents=True, exist_ok=True)
         temporary = self.folder / f"{FILE}.{os.getpid()}.tmp"
         content = {"fingerprint": self.fingerprint, "files": self._current}
         temporary.write_text(json.dumps(content, sort_keys=True), encoding="utf-8")
         temporary.replace(self.folder / FILE)
 
     def _read(self) -> dict:
+        if not self.trusted:
+            return {}
         try:
             data = json.loads((self.folder / FILE).read_bytes())
             if data["fingerprint"] == self.fingerprint and isinstance(data["files"], dict):

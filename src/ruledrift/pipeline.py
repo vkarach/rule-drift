@@ -1,5 +1,6 @@
 import hashlib
 from collections import Counter, defaultdict
+from collections.abc import Sequence
 from dataclasses import replace
 from pathlib import Path
 
@@ -18,6 +19,7 @@ def run(
     base: str | None = None,
     cache: Cache | None = None,
     on_unreadable: OnError = lambda path, exc: None,
+    headlines: Sequence[str] = (),
 ) -> Report:
     folder = project_dir(root)
     commit = changes.resolve(folder, base) if base else ""
@@ -70,7 +72,7 @@ def run(
         skipped=skipped,
         unreadable=sorted(unreadable),
         base=commit,
-        analysis_notes=sorted(set(notes)),
+        analysis_notes=[*headlines, *sorted(set(notes))],
         coverage=coverage,
     )
 
