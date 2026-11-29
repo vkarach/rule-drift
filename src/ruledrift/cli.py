@@ -59,6 +59,13 @@ def main(argv: list[str] | None = None) -> int:
                      help="fix every problem in the project, not only those your changes since HEAD brought in")
     config = sub.add_parser("config", help="choose who fixes: a menu, `config NAME`, or `config edit`")
     config.add_argument("action", nargs="*", help="a provider name to switch to, or `edit`")
+    words = sys.argv[1:] if argv is None else argv
+    commands = {"check", "compare", "fix", "config"}
+    if len(words) >= 2 and words[0] in commands and words[1] in commands and not Path(words[1]).exists():
+        path = " ".join(words[2:]) or "."
+        sys.stderr.write(f"ruledrift: one command at a time:\n  ruledrift check {path}   see the problems\n"
+                         f"  ruledrift fix {path}     let an AI fix them\n")
+        return 2
     args = parser.parse_args(argv)
 
     if args.command is None:

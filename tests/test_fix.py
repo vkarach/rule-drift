@@ -254,3 +254,9 @@ def test_cli_verbose_shows_every_try(project, tmp_path, monkeypatch, capsys):
     assert cli.main(["fix", str(project), "--provider", "claude-cli", "-v"]) == 0
     out = capsys.readouterr()
     assert "try 0: BLOCKED" in out.out and "sent loans.py" in out.err
+
+
+def test_two_commands_in_a_row_get_a_hint(capsys):
+    assert cli.main(["fix", "check", "."]) == 2
+    err = capsys.readouterr().err
+    assert "ruledrift check ." in err and "ruledrift fix ." in err
