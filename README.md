@@ -304,7 +304,7 @@ uv run python tools/smoke.py
 
 Runs every example and odd inputs — empty folder, syntax error, a file not in UTF-8, an unreadable
 file, a bad config, git with `--base` — and compares exit codes and output with the expected ones.
-The odd inputs are created in a temporary folder. Exit 0 means all 58 cases behave as expected.
+The odd inputs are created in a temporary folder. Exit 0 means all 57 cases behave as expected.
 
 ```
 uv run python tools/corpus.py [--seed N]       # ~540 generated projects, correct code and copies
@@ -364,8 +364,6 @@ measures what is detected, not false alarms on correct code.
   Recognized limitations are listed under `analysis_notes` in JSON and in the console.
   The JavaScript adapter supports returns, arrow functions, guards, `if`/`else` boolean returns,
   conditional returns and action branches.
-- In JavaScript, a copy that destructures its fields (`({ paid }) => ...`) is not matched with a copy
-  that reads them as `order.paid`.
 - Drift covers a missing or extra term, a differing comparison, a negated term and a near-identical
   string (`"pending"` vs `"pendng"`). Between two-term rules, different strings and a negated term
   are separate cases, unless the strings are near-identical or several copies outvote the odd one.
