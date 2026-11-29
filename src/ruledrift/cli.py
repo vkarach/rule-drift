@@ -35,11 +35,21 @@ def main(argv: list[str] | None = None) -> int:
     compare.add_argument("path_b", type=Path)
     compare.add_argument("--out", type=Path, default=Path("ruledrift-out"))
     compare.add_argument("--verify-repro", action="store_true", help="rerun each side and compare report.json")
+    fix = sub.add_parser("fix", help="let an AI model fix what check blocks; check and tests decide")
+    fix.add_argument("path", type=Path)
+    fix.add_argument("--provider", required=True, metavar="NAME[:MODEL]",
+                     help="claude-cli, gemini-cli, codex-cli (your login); openai, anthropic, deepseek, "
+                          "gemini (API key from the environment)")
+    fix.add_argument("--tries", type=int, default=3, help="model answers at most (default 3)")
+    fix.add_argument("--test", metavar="COMMAND", help="test command; default: test_command from experiment.toml")
+    fix.add_argument("--apply", action="store_true", help="write the fix into the project when it passes")
     args = parser.parse_args(argv)
 
     try:
         if args.command == "compare":
             return _compare(args)
+        if args.command == "fix":
+            return _fix(args)
         if not args.path.exists():
             raise FileNotFoundError(f"path does not exist: {args.path}")
         cfg = (_base_config(args.path, args.base) if args.base and args.config is None
@@ -89,6 +99,36 @@ def _compare(args: argparse.Namespace) -> int:
             text += f"reproducible: {name} report.json sha256 {digest}\n"
     sys.stdout.write(text)
     return 2 if any(r.unreadable for r in reports) else 0
+
+
+def _fix(args: argparse.Namespace) -> int:
+    from .experiment.spec import load as load_spec
+    from .fix import loop, providers
+
+    root = project_dir(args.path)
+    if not root.is_dir():
+        raise FileNotFoundError(f"path does not exist: {args.path}")
+    ask = providers.get(args.provider)
+    test = args.test
+    if test is None and (spec := load_spec(root)) is not None:
+        test = spec.test_command
+    def on_send(files: list[str]) -> None:
+        print(f"ruledrift: sending to {args.provider}: {', '.join(files)}", file=sys.stderr)
+
+    result = loop.repair(root, config_mod.load(root), ask, args.tries, test, on_send)
+    for n, step in enumerate(result.steps):
+        wrote = f" -> model wrote {', '.join(step.wrote) or 'nothing'}" if step.wrote or n < len(result.steps) - 1 else ""
+        print(f"try {n}: {step.verdict.removeprefix('RULEDRIFT ')} · tests {step.tests}{wrote}")
+    print(("✓ FIXED — " if result.fixed else "✗ NOT FIXED — ") + result.reason)
+    if result.diff:
+        print(result.diff, end="")
+    if result.fixed and result.changed:
+        if args.apply:
+            loop.apply(root, result.changed)
+            print(f"written: {', '.join(sorted(result.changed))}")
+        else:
+            print("nothing written; run again with --apply to keep this fix")
+    return 0 if result.fixed else 1
 
 
 def _write_utf8(*streams) -> None:

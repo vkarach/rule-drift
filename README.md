@@ -178,6 +178,26 @@ agent writes code -> ruledrift check . --base HEAD --format agent
 Hints are templates filled from the finding, so the loop stays reproducible.
 A snippet for `AGENTS.md` and a pre-commit hook: [docs/agent-integration.md](docs/agent-integration.md).
 
+### `ruledrift fix`: let a model fix it
+
+```
+ruledrift fix examples/telecom_roaming/patch_b --provider claude-cli
+ruledrift fix . --provider deepseek --apply
+```
+
+The model only writes code. Each answer goes into a scratch copy, then `ruledrift check` and the
+project tests decide. It stops after `--tries` answers (3) or when the same problems come back.
+The fix is printed as a diff and written into the project only with `--apply`. The model cannot
+change `ruledrift.toml`: the settings of the original project are used.
+
+| `--provider` | How it signs in |
+|---|---|
+| `claude-cli`, `gemini-cli`, `codex-cli` | your own login in that command line tool, no key |
+| `anthropic`, `openai`, `gemini`, `deepseek` | `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `DEEPSEEK_API_KEY` |
+
+Pick a model with `NAME:MODEL`, e.g. `openai:gpt-4.1`. The files sent to the provider are listed
+before each request. Tests: `--test "pytest -q"`; default is `test_command` from `experiment.toml`.
+
 ## Examples
 
 | Folder | Result |
