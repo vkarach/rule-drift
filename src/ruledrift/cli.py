@@ -207,7 +207,7 @@ def _fix(args: argparse.Namespace) -> int:
     keep = args.apply or mine.apply
     if not keep and sys.stdin.isatty():
         try:
-            keep = input("\nKeep the changes? [y/N] ").strip().lower() in ("y", "yes")
+            keep = input("\nKeep the changes? [y/n] ").strip().lower() in ("y", "yes")
         except (EOFError, KeyboardInterrupt):
             keep = False
     if keep:
