@@ -19,7 +19,7 @@
 
 | Check | Result |
 |---|---|
-| Tests | 1078 passed |
+| Tests | 1093 |
 | Mutation matrix: 1020 Python and JavaScript drifts | 100% detected |
 | Generated projects | 538 of 538 as expected |
 | Real code: precision of all findings | 78.9% |
