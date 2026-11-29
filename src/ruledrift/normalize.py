@@ -323,6 +323,29 @@ def _canonicalize_raw(node: Any) -> tuple:
         else:
             norm_fn = _canonicalize_raw(fn)
         norm_args = tuple(_canonicalize_raw(a) for a in node[2:])
+        # JS literal array membership: `['SK', 'CZ', 'DE'].includes(x)` -> `x in ('SK', 'CZ', 'DE')`
+        if (
+            len(norm_args) == 1
+            and isinstance(norm_fn, tuple)
+            and len(norm_fn) == 3
+            and norm_fn[0] == "attr"
+            and norm_fn[2] == "includes"
+            and isinstance(norm_fn[1], tuple)
+            and len(norm_fn[1]) == 2
+            and norm_fn[1][0] == "opaque"
+        ):
+            raw_seq = str(norm_fn[1][1]).strip()
+            if raw_seq.startswith(("[", "(")) and raw_seq.endswith(("]", ")")):
+                try:
+                    parsed_seq = literal_eval(raw_seq)
+                except (SyntaxError, ValueError):
+                    parsed_seq = None
+                if (
+                    isinstance(parsed_seq, (list, tuple))
+                    and 1 <= len(parsed_seq) <= 16
+                    and all(isinstance(v, (str, int, float, bool)) or v is None for v in parsed_seq)
+                ):
+                    return _lower_membership(norm_args[0], tuple(_make_lit(v) for v in parsed_seq))
         return (tag, norm_fn, *norm_args)
 
     return (
@@ -894,9 +917,22 @@ def render_tree(
         return f"{obj}[{idx}]"
     if tag == "attr":
         base = render_tree(node[1], human=human, names=names, num_formats=num_formats)
-        if human and _is_var(node[1]) and str(node[1][1]).startswith("$") and f".{node[2]}" not in (names or ()):
-            return str(node[2])
-        return f"{base}.{node[2]}"
+        attr_name = str(node[2])
+        if (
+            human
+            and _is_var(node[1])
+            and str(node[1][1]).startswith("$")
+            and f".{attr_name}" not in (names or ())
+            and not (
+                names
+                and any(
+                    k != node[1][1] and not k.startswith(".") and v == attr_name
+                    for k, v in names.items()
+                )
+            )
+        ):
+            return attr_name
+        return f"{base}.{attr_name}"
     if tag == "lit":
         vtype, val = node[1], node[2]
         if vtype == "null":

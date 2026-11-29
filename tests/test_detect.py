@@ -423,3 +423,62 @@ def test_a_continue_guard_in_a_loop_is_a_copy_of_the_rule(tmp_path):
     findings = json.loads((tmp_path / "out" / "report.json").read_text(encoding="utf-8"))["findings"]
     assert sorted(loc["loc"]["file"] for f in findings if f["rule"] == "RD002" for loc in f["locations"]) == [
         "a.py", "a.py", "b.js", "b.js"]
+
+
+def test_cross_file_two_term_negation_and_or_with_literal_cmp(tmp_path):
+    from ruledrift import config, pipeline
+
+    # 2-term rule with literal comparison: flipped flag across files -> RD002
+    d1 = tmp_path / "neg"
+    d1.mkdir()
+    (d1 / "a.py").write_text("def a(o):\n    return o.verified and o.balance > 0\n", encoding="utf-8")
+    (d1 / "b.py").write_text("def b(o):\n    return not o.verified and o.balance > 0\n", encoding="utf-8")
+    assert [f.rule for f in pipeline.run(d1, config.Config()).findings] == ["RD002"]
+
+    # 2-term rule with literal comparison: swapped and/or across files -> RD002
+    d2 = tmp_path / "or_swap"
+    d2.mkdir()
+    (d2 / "a.js").write_text("export const a = o => o.verified && o.balance > 0;\n", encoding="utf-8")
+    (d2 / "b.js").write_text("export const b = o => o.verified || o.balance > 0;\n", encoding="utf-8")
+    assert [f.rule for f in pipeline.run(d2, config.Config()).findings] == ["RD002"]
+
+
+def test_combined_missing_term_and_boundary_drift(tmp_path):
+    from ruledrift import config, pipeline
+
+    (tmp_path / "portal.ts").write_text(
+        "export function portal(u: any): boolean { return u.active && !u.fraud && u.tenure >= 30 && u.kyc; }\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "api.ts").write_text(
+        "export function api(u: any): boolean { return u.active && !u.fraud && u.tenure > 30; }\n",
+        encoding="utf-8",
+    )
+    findings = pipeline.run(tmp_path, config.Config()).findings
+    assert [f.rule for f in findings] == ["RD002"]
+    assert findings[0].risk == "HIGH"
+    assert any("kyc" in d and "tenure" in d for d in findings[0].difference)
+
+
+def test_elif_case_refinement_and_js_type_checks_do_not_block(tmp_path):
+    from ruledrift import config, pipeline
+
+    # pathspec-style elif refinement: `seg != '**' and seg == '*'` vs `seg != '**' and i == end`
+    d1 = tmp_path / "elif_case"
+    d1.mkdir()
+    (d1 / "a.py").write_text(
+        "def a(seg, i, end):\n    if seg == '**': return 0\n    elif seg == '*' and i == end: return 1\n    return 2\n",
+        encoding="utf-8",
+    )
+    (d1 / "b.py").write_text(
+        "def b(seg, i, end):\n    if seg == '**': return 0\n    elif i == end: return 1\n    return 2\n",
+        encoding="utf-8",
+    )
+    assert [f.rule for f in pipeline.run(d1, config.Config()).findings if f.risk != "LOW"] == []
+
+    # zod-style JS type checks: `!Array.isArray(x)` vs `typeof x === 'object'` -> not blocking
+    d2 = tmp_path / "js_type"
+    d2.mkdir()
+    (d2 / "a.js").write_text("export function a(x) { return !Array.isArray(x) && typeof x === 'object'; }\n", encoding="utf-8")
+    (d2 / "b.js").write_text("export function b(y) { return !Array.isArray(y) && typeof y === 'object'; }\n", encoding="utf-8")
+    assert all(f.risk == "LOW" for f in pipeline.run(d2, config.Config()).findings)
