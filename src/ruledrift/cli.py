@@ -53,6 +53,9 @@ def main(argv: list[str] | None = None) -> int:
     fix.add_argument("--tries", type=int, help="model answers at most (default 3)")
     fix.add_argument("--test", metavar="COMMAND", help="test command; default: test_command from experiment.toml")
     fix.add_argument("--apply", action="store_true", help="write the fix into the project when it passes")
+    fix.add_argument("--undo", action="store_true", help="put back the files the last kept fix changed")
+    fix.add_argument("--all", action="store_true",
+                     help="fix every problem in the project, not only those your changes since HEAD brought in")
     config = sub.add_parser("config", help="choose who fixes: a menu, `config NAME`, or `config edit`")
     config.add_argument("action", nargs="*", help="a provider name to switch to, or `edit`")
     args = parser.parse_args(argv)
@@ -130,6 +133,10 @@ def _fix(args: argparse.Namespace) -> int:
     root = project_dir(args.path)
     if not root.is_dir():
         raise FileNotFoundError(f"path does not exist: {args.path}")
+    if args.undo:
+        undone = loop.undo(root)
+        print(f"undone: {', '.join(undone)}" if undone else "nothing to undo")
+        return 0
     mine = settings.load()
     provider = args.provider or mine.provider
     if not provider and sys.stdin.isatty():
@@ -144,25 +151,49 @@ def _fix(args: argparse.Namespace) -> int:
     test = args.test or mine.test
     if test is None and (spec := load_spec(root)) is not None:
         test = spec.test_command
+    if not test:
+        print("ruledrift: note: no tests run after a fix, only check decides; "
+              "set them once: ruledrift config test \"pytest -q\"", file=sys.stderr)
+    base = None
+    if not args.all:
+        try:
+            changes.resolve(root, "HEAD")
+            base = "HEAD"
+        except Exception:  # not a git repository or no commit yet: every problem
+            pass
+
     def on_send(files: list[str]) -> None:
         print(f"ruledrift: sending to {provider}: {', '.join(files)}", file=sys.stderr)
 
-    result = loop.repair(root, config_mod.load(root), ask, args.tries or mine.tries, test, on_send)
+    result = loop.repair(root, config_mod.load(root), ask, args.tries or mine.tries, test, on_send, base)
+    if result.reason == "nothing to fix":
+        print("✓ nothing to fix — check PASSED")
+        return 0
+    print(f"fixing {result.scope}, one at a time")
     for n, step in enumerate(result.steps):
         wrote = f" -> model wrote {', '.join(step.wrote) or 'nothing'}" if step.wrote or n < len(result.steps) - 1 else ""
-        print(f"try {n}: {step.verdict.removeprefix('RULEDRIFT ')} · tests {step.tests}{wrote}")
+        print(f"try {n}: {step.verdict} · tests {step.tests}{wrote}")
     print(("✓ FIXED — " if result.fixed else "✗ NOT FIXED — ") + result.reason)
     if not result.fixed:
-        print("nothing written. Try another AI (ruledrift config) or more tries: ruledrift fix --tries 5")
-    if result.diff:
-        print(result.diff, end="")
-    if result.fixed and result.changed:
-        if args.apply or mine.apply:
-            loop.apply(root, result.changed)
-            print(f"written: {', '.join(sorted(result.changed))}")
-        else:
-            print("\nnothing written yet. To keep this fix: ruledrift fix --apply")
-    return 0 if result.fixed else 1
+        loop.undo(root, result.saved)
+        print("every file is back as it was. Try another AI (ruledrift config) or more tries: ruledrift fix --tries 5")
+        return 1
+    if not result.changed:
+        return 0
+    diff_file = (root / loop.OUT / loop.DIFF).resolve()
+    print(f"changed: {', '.join(sorted(result.changed))}\nsee the changes: {diff_file}")
+    keep = args.apply or mine.apply
+    if not keep and sys.stdin.isatty():
+        try:
+            keep = input("Keep these changes? (y = keep, Enter = undo): ").strip().lower() in ("y", "yes")
+        except (EOFError, KeyboardInterrupt):
+            keep = False
+    if keep:
+        print("kept. Undo later with: ruledrift fix --undo")
+    else:
+        loop.undo(root, result.saved)
+        print("undone: every file is back as it was" + ("" if sys.stdin.isatty() else "; keep a fix with --apply"))
+    return 0
 
 
 def _write_utf8(*streams) -> None:

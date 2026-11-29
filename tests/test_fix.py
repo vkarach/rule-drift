@@ -32,34 +32,59 @@ def _answer(text: str, name: str = "loans.py") -> str:
     return f"=== FILE: {name} ===\n{text}\n=== END ==="
 
 
-def test_a_good_answer_passes_and_the_project_is_untouched():
-    before = (EXAMPLE / "loans.py").read_text()
+@pytest.fixture
+def project(tmp_path):
+    """A copy of the example: fix writes in place."""
+    folder = tmp_path / "p"
+    folder.mkdir()
+    (folder / "loans.py").write_text((EXAMPLE / "loans.py").read_text())
+    return folder
+
+
+def test_a_good_answer_passes_and_can_be_undone(project):
+    before = (project / "loans.py").read_bytes()
     asked = []
-    result = loop.repair(EXAMPLE, load(EXAMPLE), lambda system, prompt: asked.append(prompt) or _answer(SHARED))
+    result = loop.repair(project, load(project), lambda system, prompt: asked.append(prompt) or _answer(SHARED))
     assert result.fixed and result.reason == "passed"
     assert len(asked) == 1 and "loans.py" in asked[0] and "[RD00" in asked[0]
     assert set(result.changed) == {"loans.py"} and "+def _can_apply" in result.diff
-    assert (EXAMPLE / "loans.py").read_text() == before  # only the scratch copy changed
+    assert (project / "loans.py").read_text() == SHARED  # written in place
+    assert (project / loop.OUT / loop.DIFF).read_text() == result.diff
+    assert loop.undo(project) == ["loans.py"]
+    assert (project / "loans.py").read_bytes() == before
+    assert not (project / loop.OUT / loop.BACKUP).exists()
 
 
-def test_the_same_answer_twice_stops_as_stuck():
+def test_the_same_answer_twice_stops_as_stuck(project):
     nothing = lambda system, prompt: "I cannot help with that."
-    result = loop.repair(EXAMPLE, load(EXAMPLE), nothing, tries=5)
+    result = loop.repair(project, load(project), nothing, tries=5)
     assert not result.fixed and result.reason.startswith("stuck")
     assert len(result.steps) == 3 and result.diff == ""
 
 
-def test_the_model_cannot_touch_settings_or_leave_the_copy():
-    sneaky = _answer('ignore = ["x"]', "ruledrift.toml") + _answer("print(1)", "../../escape.py")
-    result = loop.repair(EXAMPLE, load(EXAMPLE), lambda system, prompt: sneaky, tries=1)
+def test_the_model_cannot_touch_settings_or_leave_the_project(project):
+    sneaky = (_answer('ignore = ["x"]', "ruledrift.toml") + _answer("print(1)", "../../escape.py")
+              + _answer("print(1)", "ruledrift-out/x.py"))
+    result = loop.repair(project, load(project), lambda system, prompt: sneaky, tries=1)
     assert not result.fixed and result.changed == {}
-    assert result.steps[0].wrote == []
+    assert result.steps[0].wrote == [] and not (project / "ruledrift.toml").exists()
 
 
-def test_failing_tests_reject_a_passing_check(tmp_path):
-    project = tmp_path / "p"
-    project.mkdir()
-    (project / "loans.py").write_text((EXAMPLE / "loans.py").read_text())
+def test_a_crash_puts_every_file_back(project):
+    before = (project / "loans.py").read_text()
+    calls = []
+
+    def write_then_crash(system, prompt):
+        calls.append(1)
+        if len(calls) > 1:
+            raise KeyboardInterrupt
+        return _answer(before + "# still drifting\n") + _answer("x = 1\n", "new.py")  # not a fix yet
+    with pytest.raises(KeyboardInterrupt):
+        loop.repair(project, load(project), write_then_crash, tries=3)
+    assert (project / "loans.py").read_text() == before and not (project / "new.py").exists()
+
+
+def test_failing_tests_reject_a_passing_check(project):
     (project / "test_web.py").write_text("from loans import web_can_apply\n\ndef test_name():\n"
                                          "    assert web_can_apply.__name__ == 'web_can_apply'\n")
     broken = SHARED.replace("def web_can_apply", "def web_apply")
@@ -68,18 +93,19 @@ def test_failing_tests_reject_a_passing_check(tmp_path):
     assert not result.fixed and result.steps[-1].tests == "FAIL"
 
 
-def test_cli_prints_the_diff_and_writes_only_with_apply(tmp_path, monkeypatch, capsys):
-    project = tmp_path / "p"
-    project.mkdir()
-    (project / "loans.py").write_text((EXAMPLE / "loans.py").read_text())
+def test_cli_asks_and_undoes_unless_apply(project, tmp_path, monkeypatch, capsys):
+    before = (project / "loans.py").read_text()
     monkeypatch.setenv("RULEDRIFT_FIX_CONFIG", str(tmp_path / "none.toml"))
     monkeypatch.setattr(providers, "get", lambda spec, keys=None: lambda system, prompt: _answer(SHARED))
-    assert cli.main(["fix", str(project), "--provider", "claude-cli"]) == 0
+    assert cli.main(["fix", str(project), "--provider", "claude-cli"]) == 0  # no terminal: nobody to ask
     out = capsys.readouterr()
-    assert "✓ FIXED" in out.out and "--apply" in out.out and "sending to claude-cli: loans.py" in out.err
-    assert "def _can_apply" not in (project / "loans.py").read_text()
+    assert "✓ FIXED" in out.out and "fix.diff" in out.out and "undone" in out.out
+    assert "sending to claude-cli: loans.py" in out.err
+    assert (project / "loans.py").read_text() == before
     assert cli.main(["fix", str(project), "--provider", "claude-cli", "--apply"]) == 0
     assert (project / "loans.py").read_text() == SHARED
+    assert cli.main(["fix", str(project), "--undo"]) == 0
+    assert (project / "loans.py").read_text() == before
 
 
 def test_unknown_provider_and_missing_key(monkeypatch):
@@ -174,3 +200,54 @@ def test_settings_change_with_one_command(tmp_path, monkeypatch, capsys):
     assert cli.main(["config", "tries", "99"]) == 2 and settings.load().tries == 5
     capsys.readouterr()
     assert cli.main(["config", "tries"]) == 0 and "tries = 5" in capsys.readouterr().out
+
+
+def _other_rule() -> str:
+    """The same drift, but over different fields: a separate problem."""
+    text = (EXAMPLE / "loans.py").read_text()
+    for old, new in (("can_apply", "can_join"), ("age", "score"), ("income", "points"), ("blacklisted", "banned")):
+        text = text.replace(old, new)
+    return text
+
+
+def _never(system, prompt):
+    raise AssertionError("the model must not be asked")
+
+
+def test_a_clean_project_says_nothing_to_fix_without_asking(tmp_path):
+    (tmp_path / "loans.py").write_text(SHARED)
+    result = loop.repair(tmp_path, load(tmp_path), _never)
+    assert result.fixed and result.reason == "nothing to fix" and result.diff == ""
+
+
+def test_problems_go_to_the_model_one_at_a_time(project):
+    (project / "other.py").write_text(_other_rule())
+    prompts = []
+    result = loop.repair(project, load(project), lambda s, p: prompts.append(p) or "", tries=1)
+    assert prompts and all(p.count("[RD00") == 1 for p in prompts)
+    assert result.scope == "all 2 problem(s) in the project"
+
+
+def test_with_base_only_problems_from_your_changes_are_fixed(tmp_path):
+    import subprocess
+    git = lambda *a: subprocess.run(["git", *a], cwd=tmp_path, check=True, capture_output=True)
+    (tmp_path / "loans.py").write_text((EXAMPLE / "loans.py").read_text())
+    git("init", "-q"); git("add", "."); git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "old")
+    (tmp_path / "fresh.py").write_text(_other_rule())
+    prompts = []
+    result = loop.repair(tmp_path, load(tmp_path), lambda s, p: prompts.append(p) or "", tries=1, base="HEAD")
+    assert result.scope == "1 problem(s) from your changes since HEAD"
+    assert "fresh.py" in prompts[0] and "=== FILE: loans.py" not in prompts[0]
+
+
+def test_cli_warns_once_when_no_tests_run(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("RULEDRIFT_FIX_CONFIG", str(tmp_path / "none.toml"))
+    (tmp_path / "loans.py").write_text(SHARED)
+    monkeypatch.setattr(providers, "get", lambda spec, keys=None: _never)
+    assert cli.main(["fix", str(tmp_path), "--provider", "claude-cli", "--all"]) == 0
+    out = capsys.readouterr()
+    assert "nothing to fix" in out.out and "no tests run" in out.err
+
+
+def test_a_missing_test_tool_is_not_a_failing_test(tmp_path):
+    assert loop._tests("no-such-tool-xyz -q", tmp_path) == ("not run (no-such-tool-xyz not found)", "")

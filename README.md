@@ -186,10 +186,18 @@ ruledrift fix           # fix the project in this folder
 ruledrift fix portal.py # or the project this file is in
 ```
 
-The model only writes code. Each answer goes into a scratch copy, then `ruledrift check` and the
-project tests decide. It stops after `--tries` answers (3) or when the same problems come back.
-The fix is printed as a diff and written into the project only with `--apply`. The model cannot
-change `ruledrift.toml`: the settings of the original project are used.
+In a git project it fixes the problems your changes since the last commit brought in; when there
+are none, or with `--all`, every problem. Problems go to the model one at a time, worst first.
+A project with nothing to fix never reaches the model.
+
+The model only writes code; `ruledrift check` and the project tests decide. It edits the files in
+place, but saves each file before its first change (`ruledrift-out/fix-backup.json`, only touched
+files). The changes are written to `ruledrift-out/fix.diff`, then it asks whether to keep them;
+no means every file goes back. With `apply = yes` (or `--apply`) it keeps them without asking.
+A failed run, an error or Ctrl+C always puts every file back; `ruledrift fix --undo` undoes the
+last kept fix. It stops after `--tries` answers per problem (3) or when the same problem comes back.
+The model cannot change `ruledrift.toml` or anything that is not a source file.
+pytest commands run through `uv run --with pytest`, so pytest does not have to be installed.
 
 | `--provider` | How it signs in |
 |---|---|
