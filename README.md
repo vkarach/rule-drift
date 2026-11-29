@@ -8,7 +8,7 @@
   <a href="#test-coverage-and-crap-scores"><img src="https://img.shields.io/badge/C.R.A.P.-8.2-93c3a9?style=flat-square&labelColor=282a30" alt="C.R.A.P. score 8.2"></a>
   <br>
   <a href="#quick-start"><img src="https://img.shields.io/badge/Python-3.12%2B-93c3a9?style=flat-square&labelColor=282a30&logo=python&logoColor=white" alt="Python 3.12+"></a>
-  <a href="#rules"><img src="https://img.shields.io/badge/checks-Python_%7C_JavaScript-93c3a9?style=flat-square&labelColor=282a30" alt="Checks Python and JavaScript"></a>
+  <a href="#rules"><img src="https://img.shields.io/badge/checks-Python_%7C_JavaScript_%7C_TypeScript-93c3a9?style=flat-square&labelColor=282a30" alt="Checks Python, JavaScript and TypeScript"></a>
   <a href="#commands"><img src="https://img.shields.io/badge/report-SARIF_2.1.0-93c3a9?style=flat-square&labelColor=282a30" alt="SARIF 2.1.0 report"></a>
   <a href="#reproducibility"><img src="https://img.shields.io/badge/reproducible-byte_for_byte-93c3a9?style=flat-square&labelColor=282a30" alt="Reproducible byte for byte"></a>
   <a href="#reproducibility"><img src="https://img.shields.io/badge/Docker-ready-93c3a9?style=flat-square&labelColor=282a30&logo=docker&logoColor=white" alt="Docker ready"></a>
@@ -111,7 +111,7 @@ Without installing: `uv run ruledrift ...` from this folder, or Docker (see [Rep
 | ✓ PASSED | 0 | no problem at or above the `fail_on` level |
 | ✗ BLOCKED | 1 | a rule was violated, the patch must not be merged |
 | INCOMPLETE CHECK | 2 | some files could not be read, or a condition could not be analysed (`critical`); the rest was checked, this is not a pass |
-| ! NOT CHECKED | 2 | the check could not run: wrong path, no Python or JavaScript files, bad config, unknown git revision |
+| ! NOT CHECKED | 2 | the check could not run: wrong path, no Python, JavaScript or TypeScript files, bad config, unknown git revision |
 
 ## Rules
 
