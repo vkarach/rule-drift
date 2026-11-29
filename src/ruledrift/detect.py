@@ -418,6 +418,37 @@ def _check_aligned_pair_drift(
     return None
 
 
+def _other_threshold(kind: str, detail) -> bool:
+    """`age >= 18` vs `age >= 21`: the same bound moved far is another rule (a country, a plan).
+
+    `>= 30` vs `> 30` or `31` is a slip at the boundary, and `< 12` vs `>= 65` are opposite ranges
+    a reviewer must see; both stay blocking.
+    """
+    if kind != "comparison" or not isinstance(detail, tuple) or len(detail) != 2:
+        return False
+    terms = [t for t in detail if isinstance(t, tuple) and t[0] == "cmp" and _is_num_lit(t[3])]
+    if len(terms) != 2:
+        return False
+    (op1, v1), (op2, v2) = ((t[1].rstrip("="), t[3][2]) for t in terms)
+    return op1 == op2 in ("<", ">") and abs(v1 - v2) > 1
+
+
+_RECEIVERS = frozenset({"self", "cls", "this"})
+
+
+def _named_leaves(c: _EquivClass) -> frozenset[str]:
+    """Fields, calls and local names a class tests; `self` and literals say nothing about the rule."""
+    found: set[str] = set()
+    stack: list = [c.tree]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, str):
+            found.update({m.names.get(node, "") for m in c.members} if node.startswith("$") else {node})
+        elif node and node[0] != "lit":
+            stack.extend(node[2:] if node[0] in ("cmp", "predicate", "null_test") else node[1:])
+    return frozenset(n for n in found if n.isidentifier()) - _RECEIVERS
+
+
 def _pair_drift(
     c1: _EquivClass,
     c2: _EquivClass,
@@ -564,9 +595,11 @@ def detect(
     decisions = [{m.fragment.decision for m in c.members} for c in classes]
     homes = [{(m.fragment.loc.file, m.fragment.symbol) for m in c.members} for c in classes]
     weak = [all(m.fragment in partial for m in c.members) for c in classes]
+    leaves = [_named_leaves(c) for c in classes]
     attached: set[int] = set()
     uf = _UnionFind(len(classes))
     edge_diffs: dict[tuple[int, int], tuple[str, str | tuple, str | None]] = {}
+    weak_edges: set[tuple[int, int]] = set()
     edge_pairs: dict[tuple[int, int], tuple[tuple, tuple, dict[str, str], dict[int, str]]] = {}
     for i in range(len(classes)):
         for j in range(i + 1, len(classes)):
@@ -579,6 +612,11 @@ def detect(
             if not shared_history and len(homes[i] | homes[j]) == 1 and next(iter(homes[i]))[1]:
                 continue
             if not shared_history and _built_on_each_other(left, right):
+                continue
+            # `offset < 0` and `value < 0` match once locals become placeholders, and so do
+            # `not self._closing` and `self._closing and not self._buffer`: copies of one rule
+            # share at least two names (fields, calls or locals).
+            if not shared_history and len(leaves[i] & leaves[j]) < 2:
                 continue
             if weak[i] or weak[j]:
                 rule = j if weak[i] else i
@@ -610,6 +648,9 @@ def detect(
                              difference.compact_witness, left.tree, right.tree, names, num_formats)
             if drift is not None:
                 uf.union(i, j)
+                # copies that matched in the base revision drifted, whatever the new number
+                if not shared_history and _other_threshold(drift[0], drift[1]):
+                    weak_edges.add((i, j))
                 edge_diffs[(i, j)] = (drift[0], drift[1], drift[2])
                 edge_pairs[(i, j)] = (drift[3], drift[4], drift[5], drift[6])
 
@@ -712,6 +753,10 @@ def detect(
 
         rule = "RD002" if is_drift else "RD001"
         finding_risk = risk_mod.for_rule(rule)
+        comp_edges = [edge for edge in edge_diffs if edge[0] in comp_indices and edge[1] in comp_indices]
+        # Reported, but not blocking: copies that differ only in a clearly different threshold
+        if is_drift and comp_edges and all(edge in weak_edges for edge in comp_edges):
+            finding_risk = "LOW"
         finding_id = _stable_finding_id(group_keys)
         ignored = finding_id in ignored_ids
         diff_tuple = tuple(differences)
