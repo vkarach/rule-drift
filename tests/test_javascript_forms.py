@@ -57,7 +57,7 @@ def test_case_with_its_own_entry_adds_the_selector_to_the_rule(cases):
         ("const ready = ((o) => o.a && o.b);", "ready"),
         ("exports.ready = (o) => o.a && o.b;", "exports.ready"),
         ('const t = { ["ready"]: (o) => o.a && o.b };', "ready"),
-        ('class A { ["ready"](o) { return o.a && o.b; } }', "ready"),
+        ('class A { ["ready"](o) { return o.a && o.b; } }', "A.ready"),
         ("const t = { [key]: (o) => o.a && o.b };", "[key]"),
     ],
 )

@@ -385,3 +385,21 @@ def test_npm_disjoint_numeric_stop_chars_and_ranges_are_not_rd002():
         "function api(u) { return u.active && u.age >= 21 && u.age <= 65; }\n"
     ).encode("utf-8")
     assert [f.rule for f in detect(adapters.extract("javascript", "age.js", parse("javascript", real_range_drift), real_range_drift))] == ["RD002"]
+
+
+def test_same_named_methods_of_different_classes_are_compared(tmp_path):
+    from ruledrift.cli import main
+
+    (tmp_path / "a.py").write_text(
+        "class Portal:\n    def can(self, a):\n        return a.active and not a.fraud and a.days >= 30\n"
+        "class Api:\n    def can(self, a):\n        return a.active and not a.fraud and a.days > 30\n",
+        encoding="utf-8")
+    (tmp_path / "b.js").write_text(
+        "class Portal { can(a) { return a.on && !a.hold && a.days >= 30; } }\n"
+        "class Api { can(a) { return a.on && !a.hold && a.days > 30; } }\n",
+        encoding="utf-8")
+    import json
+    assert main(["check", str(tmp_path), "--out", str(tmp_path / "out")]) == 1
+    findings = json.loads((tmp_path / "out" / "report.json").read_text(encoding="utf-8"))["findings"]
+    symbols = sorted(loc["symbol"] for f in findings if f["rule"] == "RD002" for loc in f["locations"])
+    assert symbols == ["Api.can", "Api.can", "Portal.can", "Portal.can"]

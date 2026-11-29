@@ -87,7 +87,7 @@ def extract(file: str, tree: Tree, source: bytes, notes: list[str] | None = None
             language="javascript",
             loc=Location(file, start.start_point.row + 1, last.end_point.row + 1),
             span=(last.start_byte, last.end_byte),
-            symbol=_function_name(scope, source),
+            symbol=_class_prefix(scope, source) + _function_name(scope, source),
             form=form,
             tree=condition,
             bindings=tuple((placeholder, name) for (name, _), placeholder in bindings.items()),
@@ -204,6 +204,16 @@ def _enclosing_function(node: Node) -> Node | None:
             return scope
         scope = scope.parent
     return None
+
+
+def _class_prefix(scope: Node, source: bytes) -> str:
+    """`Portal.` for a class method, so same-named methods of different classes are different homes."""
+    body = scope.parent
+    if scope.type == "method_definition" and body is not None and body.type == "class_body":
+        name = body.parent.child_by_field_name("name") if body.parent is not None else None
+        if name is not None:
+            return _text(name, source) + "."
+    return ""
 
 
 def _function_name(scope: Node, source: bytes) -> str:
