@@ -1,5 +1,6 @@
 """`ruledrift fix` with a fake model: no network, no keys."""
 import os
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -7,6 +8,7 @@ import pytest
 from ruledrift import cli
 from ruledrift.config import load
 from ruledrift.fix import loop, providers
+from ruledrift.model import Report
 
 EXAMPLE = Path(__file__).resolve().parent.parent / "examples" / "boundary_drift"
 SHARED = '''"""One copy of the age check lost its boundary: `>= 18` became `> 18`."""
@@ -222,6 +224,40 @@ def test_a_clean_project_says_nothing_to_fix_without_asking(tmp_path):
     (tmp_path / "loans.py").write_text(SHARED)
     result = loop.repair(tmp_path, load(tmp_path), _never)
     assert result.fixed and result.reason == "nothing to fix" and result.diff == ""
+
+
+def test_cli_rejects_an_initial_incomplete_check_without_asking(tmp_path, monkeypatch, capsys):
+    reason = "rules.py:2: condition could not be analysed"
+    report = Report("0.1.0", "config", "input", "LOW", critical=[reason])
+    monkeypatch.setattr(loop.pipeline, "run", lambda *args, **kwargs: report)
+    monkeypatch.setenv("RULEDRIFT_FIX_CONFIG", str(tmp_path / "none.toml"))
+    monkeypatch.setattr(providers, "get", lambda spec, keys=None: _never)
+
+    assert cli.main(["fix", str(tmp_path), "--provider", "claude-cli", "--all"]) == 2
+    assert "INCOMPLETE CHECK" in capsys.readouterr().out
+
+
+def test_incomplete_recheck_rolls_back_the_model_edit(project, monkeypatch):
+    source = project / "loans.py"
+    before = source.read_bytes()
+    backup = project / loop.OUT / loop.BACKUP
+    backup.parent.mkdir()
+    backup.write_text("{}", encoding="utf-8")
+    run = loop.pipeline.run
+
+    def check(root, config, base=None):
+        report = run(root, config, base)
+        if source.read_bytes() != before:
+            return replace(report, critical=["loans.py:2: condition could not be analysed"])
+        return report
+
+    monkeypatch.setattr(loop.pipeline, "run", check)
+    result = loop.repair(project, load(project), lambda system, prompt: _answer(SHARED), tries=1)
+
+    assert not result.fixed
+    assert result.steps[-1].verdict.startswith("INCOMPLETE")
+    assert source.read_bytes() == before
+    assert backup.read_text(encoding="utf-8") == "{}"
 
 
 def test_problems_go_to_the_model_one_at_a_time(project):

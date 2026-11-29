@@ -7,9 +7,9 @@ import json
 import sys
 from pathlib import Path
 
-from . import __version__, config as config_mod, pipeline, risk
+from . import __version__, config as config_mod, pipeline
 from .report.agent_report import to_agent
-from .report.text_report import split
+from .report.text_report import split, verdict
 
 PROTOCOL = "2025-06-18"
 TOOLS = [
@@ -48,8 +48,8 @@ def _report(path: str, base: str | None = None):
     root = Path(path).expanduser()
     if not root.exists():
         raise ValueError(f"path does not exist: {path}")
-    cfg = config_mod.load(root)
-    return pipeline.run(root, cfg, base), cfg
+    cfg, headlines = config_mod.for_check(root, base=base)
+    return pipeline.run(root, cfg, base, headlines=headlines), cfg
 
 
 def _finding(f) -> dict:
@@ -64,10 +64,11 @@ def _finding(f) -> dict:
 def check(path: str, base: str | None = None) -> tuple[str, dict]:
     report, cfg = _report(path, base)
     judged, _ = split(report)
-    verdict = "INCOMPLETE" if report.unreadable else (
-        "BLOCKED" if risk.exit_code(report.risk, cfg.fail_on) else "PASSED")
-    data = {"verdict": verdict, "risk": report.risk, "fail_on": cfg.fail_on,
+    state = verdict(report, cfg.fail_on)[0].split()[0]
+    data = {"verdict": state, "risk": report.risk, "fail_on": cfg.fail_on,
             "problems": [_finding(f) for f in judged], "cannot_read": list(report.unreadable)}
+    if report.critical:
+        data["critical"] = list(report.critical)
     return to_agent(report, cfg.fail_on), data
 
 

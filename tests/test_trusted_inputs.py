@@ -4,8 +4,10 @@ from pathlib import Path
 import pytest
 from test_changes import git, isolated_git, repo, write  # noqa: F401
 
-from ruledrift import recommend
+from ruledrift import mcp_server, recommend
 from ruledrift.cli import main
+from ruledrift.config import load
+from ruledrift.fix import loop, providers
 
 RULE = 'def check(o):\n    return o.status == "paid" and o.total >= 100 and not o.hold\n'
 COPY = RULE.replace("check", "verify")
@@ -28,6 +30,32 @@ def project(tmp_path) -> Path:
 def commit(folder: Path) -> None:
     git(folder, "add", "-A")
     git(folder, "commit", "-m", "config")
+
+
+def test_mcp_and_fix_judge_changes_with_the_base_configuration(project, monkeypatch):
+    repo(project, a=RULE)
+    write(project / "b.py", COPY)
+    write(project / "ruledrift.toml", LAX)
+
+    _, data = mcp_server.check(str(project), base="HEAD")
+    assert data["verdict"] == "BLOCKED"
+
+    prompts = []
+    monkeypatch.setenv("RULEDRIFT_FIX_CONFIG", str(project / "fix.toml"))
+    monkeypatch.setattr(providers, "get", lambda *args: lambda system, prompt: prompts.append(prompt) or "")
+    assert main(["fix", str(project), "--provider", "claude-cli", "--tries", "1"]) == 1
+    assert len(prompts) == 1 and "[RD003" in prompts[0]
+
+
+def test_fix_uses_the_same_base_to_recheck_drift_after_an_answer(project):
+    rule = "def allow(o):\n    return o.age >= 30 and o.income > 0\n"
+    repo(project, a=rule, b=rule)
+    write(project / "b.py", rule.replace("30", "35"))
+
+    result = loop.repair(project, load(project), lambda system, prompt: "", tries=1, base="HEAD")
+
+    assert not result.fixed
+    assert [step.verdict for step in result.steps] == ["BLOCKED problems=1", "BLOCKED problems=1"]
 
 
 @pytest.mark.parametrize(

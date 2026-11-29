@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 
 from ruledrift import mcp_server
+from ruledrift.model import Report
 
 PATCH_B = str(Path(__file__).resolve().parent.parent / "examples" / "telecom_roaming" / "patch_b")
 PATCH_A = PATCH_B[:-1] + "a"
@@ -40,6 +41,18 @@ def test_explain_one_problem_by_id_prefix():
     detail = _call("explain", path=PATCH_B, id=problem_id[:6])
     assert detail["structuredContent"]["id"] == problem_id and "tenure_days" in detail["content"][0]["text"]
     assert _call("explain", path=PATCH_B, id="nope")["isError"] is True
+
+
+def test_check_reports_incomplete_analysis_in_text_and_data(tmp_path, monkeypatch):
+    reason = "rules.py:2: condition could not be analysed"
+    report = Report("0.1.0", "config", "input", "LOW", critical=[reason])
+    monkeypatch.setattr(mcp_server.pipeline, "run", lambda *args, **kwargs: report)
+
+    result = _call("check", path=str(tmp_path))
+
+    assert result["content"][0]["text"].startswith("RULEDRIFT INCOMPLETE")
+    assert result["structuredContent"]["verdict"] == "INCOMPLETE"
+    assert result["structuredContent"]["critical"] == [reason]
 
 
 def test_bad_requests_get_errors_not_a_crash():

@@ -18,6 +18,7 @@ from .. import pipeline
 from ..config import Config
 from ..parsing import EXTENSIONS
 from ..report.agent_report import to_agent
+from ..report.text_report import verdict
 from ..model import RISK_ORDER, Finding
 from . import html_diff
 
@@ -64,6 +65,7 @@ class Result:
     saved: dict[str, str | None] = field(default_factory=dict)  # originals, for undo
     problems: int = 0  # how many problems this run set out to fix
     opinions: list["Opinion"] = field(default_factory=list)  # problems the model would not fix
+    incomplete: bool = False
 
 
 @dataclass(frozen=True)
@@ -95,7 +97,7 @@ def repair(root: Path, cfg: Config, ask: Callable[[str, str], str], tries: int =
              else f"all {len(blocking)} problem(s) in the project")
     saved: dict[str, str | None] = {}
     declined: dict[str, Opinion] = {}
-    tests_before, _ = _tests(test_command, root) if targets else ("not run", "")
+    tests_before, _ = _tests(test_command, root) if targets and not original.incomplete else ("not run", "")
     steps: list[Step] = []
     seen: list[frozenset[str]] = []
     history = ""
@@ -103,16 +105,19 @@ def repair(root: Path, cfg: Config, ask: Callable[[str, str], str], tries: int =
     reason = f"no fix after {rounds} answers"
     try:
         for attempt in range(rounds + 1):
-            report = pipeline.run(root, cfg) if attempt else original
+            report = pipeline.run(root, cfg, original.base or base) if attempt else original
+            if report.incomplete:
+                state, detail = verdict(report, cfg.fail_on)
+                reason = f"{state}, {detail}"
+                steps.append(Step(reason, "not run"))
+                _restore_files(root, saved)
+                return Result(False, reason, steps, "", {}, scope, problems=len(targets), incomplete=True)
             problems = sorted((f for f in report.findings if _blocking(f, cfg.fail_on)
                                and (f.id in targets or f.id not in known) and f.id not in declined),
                               key=lambda f: -RISK_ORDER[f.risk])
             tests, failure = (_tests(test_command, root) if attempt else (tests_before, "")) if targets else ("not run", "")
-            state = "BLOCKED" if problems or report.unreadable else "PASSED"
+            state = "BLOCKED" if problems else "PASSED"
             steps.append(Step(f"{state} problems={len(problems)}", tests))
-            if report.unreadable:
-                reason = "some files cannot be read; tell a person"
-                break
             if not problems and (tests != "FAIL" or tests_before == "FAIL"):
                 reason = ("nothing to fix" if attempt == 0 and not declined else
                           f"the AI did not fix {len(declined)} problem(s)" if declined else
@@ -142,7 +147,7 @@ def repair(root: Path, cfg: Config, ask: Callable[[str, str], str], tries: int =
             steps[-1].wrote = _write(answer, root, saved)
             history = f"Your previous answer changed: {', '.join(steps[-1].wrote) or 'nothing'}.\n"
     except BaseException:
-        undo(root, saved)
+        _restore_files(root, saved)
         raise
     changed = {n: (root / n).read_text(encoding="utf-8") for n in saved if (root / n).is_file()}
     changed = {n: t for n, t in changed.items() if t != saved[n]}
@@ -166,14 +171,18 @@ def undo(root: Path, saved: dict[str, str | None] | None = None) -> list[str]:
         if not backup.is_file():
             return []
         saved = json.loads(backup.read_text(encoding="utf-8"))
+    _restore_files(root, saved)
+    backup.unlink(missing_ok=True)
+    return sorted(saved)
+
+
+def _restore_files(root: Path, saved: dict[str, str | None]) -> None:
     for name, text in saved.items():
         target = root / name
         if text is None:
             target.unlink(missing_ok=True)
         else:
             target.write_text(text, encoding="utf-8", newline="")
-    backup.unlink(missing_ok=True)
-    return sorted(saved)
 
 
 def _write(answer: str, root: Path, saved: dict[str, str | None]) -> list[str]:

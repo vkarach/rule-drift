@@ -728,6 +728,7 @@ def _existence_target(term: tuple) -> tuple | None:
 
 
 def _accesses_member_of(node: tuple, target: tuple) -> bool:
+    """Whether evaluating this node requires a member of the target."""
     tag = node[0]
     if tag == "attr":
         if node[1] == target:
@@ -743,7 +744,8 @@ def _accesses_member_of(node: tuple, target: tuple) -> bool:
     if tag == "not":
         return _accesses_member_of(node[1], target)
     if tag in ("and", "or"):
-        return any(_accesses_member_of(c, target) for c in node[1:])
+        # Short-circuit evaluation can skip a member access in just one operand.
+        return all(_accesses_member_of(c, target) for c in node[1:])
     if tag in ("keyword", "null_test"):
         return _accesses_member_of(node[2], target)
     if tag in _BINARY_TAGS:
@@ -787,28 +789,22 @@ def _drop_existence_checks(node: tuple) -> tuple:
     tag = node[0]
     if tag == "not":
         return ("not", _drop_existence_checks(node[1]))
-    if tag in ("and", "or"):
-        children = [_drop_existence_checks(c) for c in node[1:]]
-        kept: list[tuple] = []
-        for idx, term in enumerate(children):
-            # `x is None or not x.attr` is the reject form of `x is not None and x.attr`.
-            if tag == "or" and term[0] != "null_test":
-                kept.append(term)
-                continue
-            target = _existence_target(term if tag == "and" else _negate_atomic(term))
-            if target is not None and any(
-                _accesses_member_of(other, target)
-                for j, other in enumerate(children)
-                if j != idx
-            ):
-                continue
-            kept.append(term)
-        if not kept:
-            return children[0]
-        if len(kept) == 1:
-            return kept[0]
+    if tag not in ("and", "or"):
+        return node
+    children = [_drop_existence_checks(c) for c in node[1:]]
+    if tag == "or":
+        return (tag, *children)
+    kept = []
+    for idx, term in enumerate(children):
+        target = _existence_target(term)
+        if target is not None and any(
+            _accesses_member_of(other, target) for j, other in enumerate(children) if j != idx
+        ):
+            continue
+        kept.append(term)
+    if len(kept) > 1:
         return (tag, *kept)
-    return node
+    return (kept or children)[0]
 
 
 _NOT_OP_CHARS = frozenset(" +-*/%&|^<>=?:,")
@@ -1120,11 +1116,13 @@ def _normalize_naming(
     if not tree:
         return (), {}
     node = _canonicalize_raw(tree)
-    if form == "reject":
-        node = ("not", node)
     node = _fold_bool_literals(node)
     node = _orient_comparisons(node)
-    node = _to_nnf(node, negated=False)
+    if form == "reject":
+        # Simplify receiver guards while they are still conjunctions in the source condition.
+        # A null disjunct in a source rule can select a distinct outcome and must survive.
+        node = _drop_existence_checks(_simplify_boolean(_to_nnf(node, negated=False)))
+    node = _to_nnf(node, negated=form == "reject")
     node = _simplify_boolean(node)
     node = _drop_existence_checks(node)
     node = _simplify_boolean(node)

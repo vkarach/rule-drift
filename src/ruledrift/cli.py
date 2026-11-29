@@ -179,7 +179,11 @@ def _fix(args: argparse.Namespace) -> int:
         if args.verbose:
             print(f"   sent {', '.join(files)}", file=sys.stderr)
 
-    result = loop.repair(root, config_mod.load(root), ask, args.tries or mine.tries, test, on_send, base)
+    cfg, _ = config_mod.for_check(root, base=base)
+    result = loop.repair(root, cfg, ask, args.tries or mine.tries, test, on_send, base)
+    if result.incomplete:
+        print(result.reason)
+        return 2
     if result.reason == "nothing to fix":
         print(setup.green("✓ nothing to fix") + " — check PASSED")
         return 0
