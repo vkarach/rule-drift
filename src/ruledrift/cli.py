@@ -53,6 +53,7 @@ def main(argv: list[str] | None = None) -> int:
     fix.add_argument("--tries", type=int, help="model answers at most (default 3)")
     fix.add_argument("--test", metavar="COMMAND", help="test command; default: test_command from experiment.toml")
     fix.add_argument("--apply", action="store_true", help="write the fix into the project when it passes")
+    fix.add_argument("-v", "--verbose", action="store_true", help="show every try and the files sent")
     fix.add_argument("--undo", action="store_true", help="put back the files the last kept fix changed")
     fix.add_argument("--all", action="store_true",
                      help="fix every problem in the project, not only those your changes since HEAD brought in")
@@ -128,7 +129,7 @@ def _compare(args: argparse.Namespace) -> int:
 
 def _fix(args: argparse.Namespace) -> int:
     from .experiment.spec import load as load_spec
-    from .fix import loop, providers, settings
+    from .fix import loop, providers, settings, setup
 
     root = project_dir(args.path)
     if not root.is_dir():
@@ -141,7 +142,6 @@ def _fix(args: argparse.Namespace) -> int:
     provider = args.provider or mine.provider
     if not provider and sys.stdin.isatty():
         print("First run: choose which AI fixes the code. You can change it later with `ruledrift config`.\n")
-        from .fix import setup
         setup.run([])
         mine = settings.load()
         provider = mine.provider
@@ -151,9 +151,6 @@ def _fix(args: argparse.Namespace) -> int:
     test = args.test or mine.test
     if test is None and (spec := load_spec(root)) is not None:
         test = spec.test_command
-    if not test:
-        print("ruledrift: note: no tests run after a fix, only check decides; "
-              "set them once: ruledrift config test \"pytest -q\"", file=sys.stderr)
     base = None
     if not args.all:
         try:
@@ -161,38 +158,56 @@ def _fix(args: argparse.Namespace) -> int:
             base = "HEAD"
         except Exception:  # not a git repository or no commit yet: every problem
             pass
+    who = setup.LABELS.get(provider.split(":")[0], provider)
+    asked: list[list[str]] = []
 
     def on_send(files: list[str]) -> None:
-        print(f"ruledrift: sending to {provider}: {', '.join(files)}", file=sys.stderr)
+        if not asked:
+            print(f"fixing with {who}…", flush=True)
+        asked.append(files)
+        if args.verbose:
+            print(f"   sent {', '.join(files)}", file=sys.stderr)
 
     result = loop.repair(root, config_mod.load(root), ask, args.tries or mine.tries, test, on_send, base)
     if result.reason == "nothing to fix":
-        print("✓ nothing to fix — check PASSED")
+        print(setup.green("✓ nothing to fix") + " — check PASSED")
         return 0
-    print(f"fixing {result.scope}, one at a time")
-    for n, step in enumerate(result.steps):
-        wrote = f" -> model wrote {', '.join(step.wrote) or 'nothing'}" if step.wrote or n < len(result.steps) - 1 else ""
-        print(f"try {n}: {step.verdict} · tests {step.tests}{wrote}")
-    print(("✓ FIXED — " if result.fixed else "✗ NOT FIXED — ") + result.reason)
+    if args.verbose:
+        for n, step in enumerate(result.steps):
+            wrote = f" → wrote {', '.join(step.wrote) or 'nothing'}" if n < len(result.steps) - 1 else ""
+            print(f"   try {n}: {step.verdict} · tests {step.tests}{wrote}")
+    answers = len(asked)
+    count = f"{result.problems} problem{'s' * (result.problems != 1)}, {answers} {'try' if answers == 1 else 'tries'}"
+    print()
     if not result.fixed:
         loop.undo(root, result.saved)
-        print("every file is back as it was. Try another AI (ruledrift config) or more tries: ruledrift fix --tries 5")
+        print(setup.red("✗ NOT FIXED") + f" — {count}: {result.reason}")
+        print("   files    back as they were")
+        print("   next     another AI: ruledrift config · more tries: ruledrift fix --tries 5")
         return 1
+    print(setup.green("✓ FIXED") + f" — {count}")
     if not result.changed:
         return 0
-    diff_file = (root / loop.OUT / loop.DIFF).resolve()
-    print(f"changed: {', '.join(sorted(result.changed))}\nsee the changes: {diff_file}")
+    diff_path = (root / loop.OUT / loop.DIFF).resolve()
+    try:
+        shown = str(diff_path.relative_to(Path.cwd()))
+    except ValueError:
+        shown = str(diff_path)
+    tests = result.steps[-1].tests
+    print("   changed  " + ", ".join(setup.link(root / name, name) for name in sorted(result.changed)))
+    print(f"   changes  {setup.link(diff_path, shown)}  (Ctrl+click to open)")
+    print(f"   tests    {tests}" if test else '   tests    not set  (ruledrift config test "pytest -q")')
     keep = args.apply or mine.apply
     if not keep and sys.stdin.isatty():
         try:
-            keep = input("Keep these changes? (y = keep, Enter = undo): ").strip().lower() in ("y", "yes")
+            keep = input("\nKeep the changes? [y/N] ").strip().lower() in ("y", "yes")
         except (EOFError, KeyboardInterrupt):
             keep = False
     if keep:
-        print("kept. Undo later with: ruledrift fix --undo")
+        print(setup.green("✓ kept") + " · undo: ruledrift fix --undo")
     else:
         loop.undo(root, result.saved)
-        print("undone: every file is back as it was" + ("" if sys.stdin.isatty() else "; keep a fix with --apply"))
+        print("undone · files are as before" + ("" if sys.stdin.isatty() else " · keep a fix with --apply"))
     return 0
 
 

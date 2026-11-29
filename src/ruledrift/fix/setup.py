@@ -22,6 +22,7 @@ CHOICES = [
 ]
 _HOW = {name: how for name, _, how in CHOICES}
 _LABEL = {name: label.split()[0] for name, label, _ in CHOICES}
+LABELS = {name: label.split()[0] + (" (API)" if "API" in label else "") for name, label, _ in CHOICES}
 
 
 def green(text: str) -> str:
@@ -30,6 +31,16 @@ def green(text: str) -> str:
 
 def red(text: str) -> str:
     return _paint(text, "red", use_color())
+
+
+def link(path, text: str | None = None) -> str:
+    """A clickable path (OSC 8): Ctrl+click opens it in kitty, ghostty, foot, wezterm, alacritty."""
+    from pathlib import Path
+    shown = text or str(path)
+    if not use_color():
+        return shown
+    uri = Path(path).resolve().as_uri()
+    return f"\033]8;;{uri}\033\\{shown}\033]8;;\033\\"
 
 
 def key_env(name: str) -> str | None:

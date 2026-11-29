@@ -53,6 +53,7 @@ class Result:
     changed: dict[str, str]  # relative path -> new text
     scope: str = ""  # which problems were fixed, for the console
     saved: dict[str, str | None] = field(default_factory=dict)  # originals, for undo
+    problems: int = 0  # how many problems this run set out to fix
 
 
 def _blocking(f: Finding, fail_on: str) -> bool:
@@ -130,7 +131,7 @@ def repair(root: Path, cfg: Config, ask: Callable[[str, str], str], tries: int =
         (out / BACKUP).write_text(json.dumps(saved, ensure_ascii=False, indent=1), encoding="utf-8")
         (out / DIFF).write_text(diff, encoding="utf-8", newline="\n")
     ok = reason.startswith(("passed", "nothing"))
-    return Result(ok, reason, steps, diff, changed, scope, saved)
+    return Result(ok, reason, steps, diff, changed, scope, saved, len(targets))
 
 
 def undo(root: Path, saved: dict[str, str | None] | None = None) -> list[str]:

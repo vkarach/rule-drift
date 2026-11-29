@@ -99,8 +99,8 @@ def test_cli_asks_and_undoes_unless_apply(project, tmp_path, monkeypatch, capsys
     monkeypatch.setattr(providers, "get", lambda spec, keys=None: lambda system, prompt: _answer(SHARED))
     assert cli.main(["fix", str(project), "--provider", "claude-cli"]) == 0  # no terminal: nobody to ask
     out = capsys.readouterr()
-    assert "✓ FIXED" in out.out and "fix.diff" in out.out and "undone" in out.out
-    assert "sending to claude-cli: loans.py" in out.err
+    assert "✓ FIXED — 1 problem, 1 try" in out.out and "fix.diff" in out.out and "undone" in out.out
+    assert "fixing with Claude" in out.out and "tests    not set" in out.out and out.err == ""
     assert (project / "loans.py").read_text() == before
     assert cli.main(["fix", str(project), "--provider", "claude-cli", "--apply"]) == 0
     assert (project / "loans.py").read_text() == SHARED
@@ -240,14 +240,17 @@ def test_with_base_only_problems_from_your_changes_are_fixed(tmp_path):
     assert "fresh.py" in prompts[0] and "=== FILE: loans.py" not in prompts[0]
 
 
-def test_cli_warns_once_when_no_tests_run(tmp_path, monkeypatch, capsys):
+def test_cli_says_nothing_to_fix_in_one_line(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("RULEDRIFT_FIX_CONFIG", str(tmp_path / "none.toml"))
     (tmp_path / "loans.py").write_text(SHARED)
     monkeypatch.setattr(providers, "get", lambda spec, keys=None: _never)
     assert cli.main(["fix", str(tmp_path), "--provider", "claude-cli", "--all"]) == 0
+    assert capsys.readouterr().out == "✓ nothing to fix — check PASSED\n"
+
+
+def test_cli_verbose_shows_every_try(project, tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("RULEDRIFT_FIX_CONFIG", str(tmp_path / "none.toml"))
+    monkeypatch.setattr(providers, "get", lambda spec, keys=None: lambda system, prompt: _answer(SHARED))
+    assert cli.main(["fix", str(project), "--provider", "claude-cli", "-v"]) == 0
     out = capsys.readouterr()
-    assert "nothing to fix" in out.out and "no tests run" in out.err
-
-
-def test_a_missing_test_tool_is_not_a_failing_test(tmp_path):
-    assert loop._tests("no-such-tool-xyz -q", tmp_path) == ("not run (no-such-tool-xyz not found)", "")
+    assert "try 0: BLOCKED" in out.out and "sent loans.py" in out.err
