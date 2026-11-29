@@ -103,8 +103,6 @@ def test_not_equal_to_different_strings_is_not_drift(tmp_path):
     "    if not o.paid:\n        return False\n    elif o.hold:\n        return False\n    return True",
     "    if not o.paid:\n        return False\n    elif o.hold:\n        return False\n"
     "    if o.x:\n        return False\n    return True",
-    "    assert o.paid and not o.hold",
-    "    while o.paid and not o.hold:\n        o.step()",
     "    return bool(o.paid and not o.hold)",
     "    return getattr(o, 'paid') and not o.hold",
 ])
@@ -114,6 +112,16 @@ def test_python_form_is_matched(tmp_path, first):
         second = "    return o.paid and not o.hold and not o.x"
     code, report = check(tmp_path, {"a.py": pair(first, second)})
     assert (code, rules(report)) == (1, ["RD001"])
+
+
+@pytest.mark.parametrize("body", [
+    "    while i < len(xs) and xs[i].ok:\n        i += 1\n    return i",
+    "    assert o.con is not None and o.open\n    return o.con",
+])
+def test_loop_bounds_and_invariants_are_not_rules(tmp_path, body):
+    text = f"def f1(o, xs, i=0):\n{body}\n\n\ndef f2(o, xs, i=0):\n{body}\n"
+    code, _ = check(tmp_path, {"a.py": text})
+    assert code == 0
 
 
 def test_elif_chain_with_different_outcomes_is_not_a_guard_group(tmp_path):
@@ -194,3 +202,52 @@ def test_many_unrelated_rules_are_fast(tmp_path):
     code, _ = check(tmp_path, {"a.py": text + COPY.replace("f1", "c1").replace("f2", "c2")})
     assert code == 1
     assert time.perf_counter() - started < 20
+
+
+# --- noise seen on real code ---
+
+@pytest.mark.parametrize("first, second, typo", [
+    ("pending", "pendng", True),     # dropped letter
+    ("packed", "pakced", True),      # swapped neighbours
+    ("premium", "premiun", True),    # nearby key
+    ("pending", "sending", False),   # two words
+    ("shipped", "skipped", False),
+    ("shipping", "skipping", False),
+    ("card", "cart", False),         # too short to tell
+    ("item1", "item2", False),       # numbered cases
+])
+def test_typo_or_another_word(first, second, typo):
+    from ruledrift.detect import _likely_typo
+
+    assert _likely_typo(first, second) is typo
+
+
+def test_comparison_methods_are_not_copies(tmp_path):
+    methods = "".join(
+        f"    def {name}(self, other):\n        return self.version {op} other.version and self.ok\n\n"
+        for name, op in [("__lt__", "<"), ("__le__", "<="), ("__gt__", ">"), ("__ge__", ">=")]
+    )
+    code, _ = check(tmp_path, {"a.py": "class V:\n" + methods})
+    assert code == 0
+
+
+def test_branches_differing_in_a_local_are_not_copies(tmp_path):
+    text = ("def show(o, spaces, tabs, newlines):\n    if not o.wstt:\n"
+            "        if spaces:\n            o.put(1)\n        if tabs:\n            o.put(2)\n"
+            "        if newlines:\n            o.put(3)\n")
+    code, _ = check(tmp_path, {"a.py": text})
+    assert code == 0
+
+
+def test_the_same_condition_twice_in_one_function_is_still_reported_across_functions(tmp_path):
+    text = ("def a(o, m):\n    if o.paid and not o.hold:\n        m.send(o)\n\n\n"
+            "def b(o, m):\n    if o.paid and not o.hold:\n        m.send(o)\n")
+    code, report = check(tmp_path, {"a.py": text})
+    assert (code, rules(report)) == (1, ["RD001"])
+
+
+def test_return_not_implemented_tests_nothing(tmp_path):
+    text = "".join(f"    def {name}(self, other):\n        if not isinstance(other, V):\n"
+                   f"            return NotImplemented\n        return V(self.n)\n\n" for name in ("__and__", "__or__"))
+    code, _ = check(tmp_path, {"a.py": "class V:\n" + text})
+    assert code == 0

@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import hashlib
 import re
-from difflib import SequenceMatcher
 from dataclasses import dataclass
 from itertools import permutations
 from typing import Iterable, Mapping, Sequence
@@ -398,6 +397,7 @@ def _check_aligned_pair_drift(
     return None
 
 
+_COMPARISON_METHODS = frozenset({"__eq__", "__ne__", "__lt__", "__le__", "__gt__", "__ge__"})
 _CONNECTIVES = frozenset({"and", "or", "not"})
 _OPERATOR_SLOT = frozenset({"cmp", "predicate"})  # node[1] is an operator such as ">"
 
@@ -442,7 +442,43 @@ def _likely_typo(first: str, second: str) -> bool:
     letters = [re.sub(r"\d", "", text) for text in (first, second)]
     if letters[0] == letters[1]:  # "item1" vs "item2" are numbered cases
         return False
-    return SequenceMatcher(None, first, second).ratio() >= 0.85
+    allowed = 1  # two slips in one word are rare; `shipping` vs `skipping` are two words
+    return _edit_distance(first.lower(), second.lower(), allowed) <= allowed
+
+
+_KEYBOARD = ("qwertyuiop", "asdfghjkl", "zxcvbnm")
+_NEAR_KEYS = {
+    key: {
+        other
+        for r, line in enumerate(_KEYBOARD) for c, other in enumerate(line)
+        if abs(r - row) <= 1 and abs(c - col) <= 1 and other != key
+    }
+    for row, keys in enumerate(_KEYBOARD) for col, key in enumerate(keys)
+}
+
+
+def _substitution(a: str, b: str) -> int:
+    # a slip hits a neighbouring key; `pending` vs `sending` are two words, not a typo
+    if a == b:
+        return 0
+    return 1 if b in _NEAR_KEYS.get(a, ()) else 3
+
+
+def _edit_distance(a: str, b: str, limit: int) -> int:
+    """Typo distance: insertions, deletions, swaps of neighbours (`pakced`) and slips to a nearby key."""
+    if abs(len(a) - len(b)) > limit:
+        return limit + 1
+    before, row = None, list(range(len(b) + 1))
+    for i in range(1, len(a) + 1):
+        current = [i] + [0] * len(b)
+        for j in range(1, len(b) + 1):
+            current[j] = min(row[j] + 1, current[j - 1] + 1, row[j - 1] + _substitution(a[i - 1], b[j - 1]))
+            if before is not None and i > 1 and j > 1 and a[i - 1] == b[j - 2] and a[i - 2] == b[j - 1]:
+                current[j] = min(current[j], before[j - 2] + 1)
+        if min(current) > limit:
+            return limit + 1
+        before, row = row, current
+    return row[-1]
 
 
 def _pair_drift(
@@ -510,6 +546,8 @@ def detect(
     # 1. Normalize and filter by min_terms (applied last per Plan L141) and domain anchor (A7)
     eligible: list[_NormItem] = []
     for frag in fragments:
+        if frag.symbol in _COMPARISON_METHODS:
+            continue  # `__lt__` and `__le__` compare the same fields with different operators by design
         try:
             norm_tree, names = normalize_with_names(frag)
             if not norm_tree or count_terms(norm_tree) < min_terms:
@@ -643,6 +681,13 @@ def detect(
         }
         edits_required = len(distinct_sites)
         if edits_required < 2:
+            continue
+        # Branches of one function that differ only in a local (`if spaces:` / `if tabs:`) look
+        # equal once locals become placeholders; like drift between branches, they are not copies.
+        home = {(f.loc.file, f.symbol) for f in frags}
+        one_function = len(home) == 1 and next(iter(home))[1]
+        tracked = bool(previous) and any(f in previous for f in frags)
+        if one_function and len({f.text for f in frags}) > 1 and not tracked:
             continue
 
         is_drift = len(comp_indices) > 1

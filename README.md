@@ -200,13 +200,26 @@ Runs every example and odd inputs — empty folder, syntax error, a file not in 
 file, a bad config, git with `--base` — and compares exit codes and output with the expected ones.
 The odd inputs are created in a temporary folder. Exit 0 means all 26 cases behave as expected.
 
+```
+uv run python tools/corpus.py [--seed N] [--keep DIR]
+```
+
+Generates about 540 small labelled projects from 20 business rules and checks each one: correct code
+(a shared helper, distinct rules, branches of one function, string cases, words one letter apart)
+must pass; one rule copied in 2-4 files in different forms (guards, `elif`, `raise`, De Morgan,
+comprehension, ternary, JS `if`/`else`, `throw`, ...) must give RD001; the same copies with a missing
+or negated term, a moved threshold or a typo must give RD002. `tests/test_corpus.py` runs it.
+
 ## How it works
 
 1. tree-sitter parses Python and JavaScript; a file with a syntax error is still analysed where possible.
 2. The adapters extract predicates from supported returns, lambdas, arrow functions and guards.
    In Python they also follow action branches, comprehension filters, returned predicate fields,
-   `if`/`elif` guard chains, `assert` and `while`. In JavaScript they also follow `if`/`else` that
-   returns `true`/`false`, conditional (`?:`) returns and action branches.
+   `if`/`elif` guard chains, `bool(x)` and `getattr(o, "x")`. In JavaScript they also follow
+   `if`/`else` that returns `true`/`false`, conditional (`?:`) returns, action branches and `Boolean(x)`.
+   Loop conditions, `assert`, `return NotImplemented` and the bodies of comparison methods
+   (`__lt__`, `__eq__`, ...) are not rules and are left out. Branches of one function that differ
+   only in a local variable are not reported as copies.
    A condition with more than 10 negations in a row (`not not ...`, `!!...`) or nested too deeply
    is reported as `critical` and skipped; the rest of the project is still checked.
 3. Each condition is normalized: names become placeholders, terms are put in a fixed order,

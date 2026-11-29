@@ -15,9 +15,10 @@ _CONDITIONS = {
     "attribute", "boolean_operator", "call", "comparison_operator", "identifier", "not_operator",
 }
 _LITERALS = {"false", "float", "integer", "none", "string", "true"}
-_SITES = frozenset({
-    "return_statement", "if_statement", "elif_clause", "lambda", "if_clause", "assert_statement", "while_statement",
-})
+# `while` and `assert` are left out on purpose: on real code they hold loop bounds and
+# invariants (`i < len(xs)`, `x is not None`), which repeat without being copies of a rule.
+_SITES = frozenset({"return_statement", "if_statement", "elif_clause", "lambda", "if_clause"})
+_SENTINELS = frozenset({"NotImplemented", "Ellipsis"})
 _COMPARISON_OPERATORS = {"==", "!=", "<", "<=", ">", ">="}
 _SCOPES = frozenset({
     "class_definition", "dictionary_comprehension", "function_definition",
@@ -60,12 +61,6 @@ def extract(file: str, tree: Tree, source: bytes, notes: list[str] | None = None
         local_names = _local_names(scope, source, locals_by_scope)
         if node.type in {"if_statement", "elif_clause"}:
             predicates = _branch_predicates(node, source, grouped_guards, note)
-        elif node.type in {"assert_statement", "while_statement"}:
-            # `assert c` and `while c` hold the same rule as `return c`; the loop keeps its label
-            test = node.child_by_field_name("condition") if node.type == "while_statement" else _return_value(node)
-            expressions = _accept_condition(test)
-            label = "loop" if node.type == "while_statement" else ""
-            predicates = [(expressions, "accept", label)] if expressions else []
         elif node.type == "if_clause":
             clauses = node.parent.named_children
             loops = [c for c in clauses if c.type == "for_in_clause"]
@@ -196,6 +191,8 @@ def _value_predicates(node: Node, source: bytes, local_names: set[str], note: _N
     if value is None:
         return []
     inner = _unwrap(value)
+    if inner.type == "identifier" and _text(inner, source) in _SENTINELS and _text(inner, source) not in local_names:
+        return []  # `return NotImplemented` hands the operation back, it tests nothing
     if inner.type == "identifier" and node.type == "return_statement":
         assigned = _adjacent_definition(node, inner, source)
         if assigned is not None:
