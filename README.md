@@ -3,7 +3,7 @@
 <h1 align="center">RuleDrift</h1>
 
 <p align="center">
-  <a href="https://github.com/vkarach/rule-drift/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/vkarach/rule-drift/ci.yml?branch=main&label=tests&style=flat-square&labelColor=282a30&logo=github&logoColor=white" alt="Tests"></a>
+  <a href="https://github.com/vkarach/rule-drift/actions/workflows/main-ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/vkarach/rule-drift/main-ci.yml?branch=main&label=tests&style=flat-square&labelColor=282a30&logo=github&logoColor=white" alt="Tests"></a>
   <a href="#test-coverage-and-crap-scores"><img src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fvkarach%2Frule-drift%2Fbadges%2Fcoverage.json&style=flat-square" alt="Test coverage"></a>
   <br>
   <a href="#quick-start"><img src="https://img.shields.io/badge/Python-3.12%2B-93c3a9?style=flat-square&labelColor=282a30&logo=python&logoColor=white" alt="Python 3.12+"></a>

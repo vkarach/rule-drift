@@ -1,0 +1,31 @@
+name: Main CI
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    uses: ./.github/workflows/ci.yml
+
+  coverage-badge:
+    needs: tests
+    runs-on: ubuntu-24.04
+    concurrency: coverage-badge
+    permissions:
+      contents: write
+    steps:
+      - name: Publish to the badges branch
+        env:
+          BADGE: ${{ needs.tests.outputs.coverage }}
+          TOKEN: ${{ github.token }}
+        run: |
+          test -n "$BADGE"
+          git init -q .
+          printf '%s\n' "$BADGE" > coverage.json
+          git add coverage.json
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -qm 'Update coverage badge'
+          git push -qf "https://x-access-token:$TOKEN@github.com/$GITHUB_REPOSITORY.git" HEAD:badges
