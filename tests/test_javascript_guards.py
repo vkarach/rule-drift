@@ -88,6 +88,6 @@ def test_alternatives_and_intervening_statements_keep_guard_groups_separate():
     fragments = extract(source)
 
     assert [fragment.text for fragment in fragments] == [
-        "o.inner", "o.a || o.b || o.c || o.d", "o.a", "o.b", "o.c", "o.d", "o.e", "o.j",
+        "o.inner", "o.a || o.b || o.c || o.d", "o.a", "o.b", "o.c", "o.d", "o.e", "o.f", "o.g", "o.h", "o.i", "o.j",
     ]
-    assert all(fragment.form == "reject" for fragment in fragments)
+    assert [fragment.text for fragment in fragments if fragment.form == "accept"] == ["o.h"]

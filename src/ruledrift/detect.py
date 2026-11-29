@@ -478,6 +478,27 @@ def _pair_drift(
     return None
 
 
+def _is_field_test(term: tuple) -> bool:
+    if term[0] == "not":
+        term = term[1]
+    if term[0] in ("cmp", "null_test"):
+        term = term[2]
+    return term[0] == "attr"
+
+
+def _inverted_flag(c1: _EquivClass, c2: _EquivClass):
+    # two-term rules share only one term, so the copies have to outvote the odd one
+    if {m.fragment.decision for m in c1.members}.isdisjoint(m.fragment.decision for m in c2.members):
+        return None
+    drift = _pair_drift(c1, c2, min_shared_terms=1)
+    if drift is None or drift[0] != "comparison":
+        return None
+    first, second = drift[1]
+    t1, t2 = _conjunctive_terms(drift[3]), _conjunctive_terms(drift[4])
+    opposite = ("not", first) == second or ("not", second) == first
+    return drift if opposite and len(t1) == len(t2) == 2 and all(map(_is_field_test, t1 | t2)) else None
+
+
 def _sites(items: Iterable[_NormItem], limit: int = 3) -> str:
     locs = list(dict.fromkeys(f"{m.fragment.loc.file}:{m.fragment.loc.start_line}" for m in items))
     shown = ", ".join(locs[:limit])
@@ -633,6 +654,9 @@ def detect(
             # Distinct observed actions alone give no evidence of a shared operation.
             else:
                 drift = _pair_drift(left, right)
+                fewer, more = sorted((len(homes[i]), len(homes[j])))
+                if drift is None and fewer == 1 < more and not homes[i] & homes[j]:
+                    drift = _inverted_flag(left, right)
             if drift and not shared_history and decisions[i].isdisjoint(decisions[j]) and all(
                 d.startswith("call ") for d in decisions[i] | decisions[j]
             ):
