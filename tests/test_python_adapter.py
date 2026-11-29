@@ -156,3 +156,19 @@ def valid(o):
     [fragment] = extract("rules.py", tree, source)
     assert fragment.symbol == "valid"
     assert fragment.tree == READY_NOT_HOLD
+
+
+def test_value_returned_by_a_non_boolean_function_is_not_a_rule():
+    printer = b'''def show(node, tag):
+    if tag in ("var", "lit") and node:
+        return node
+    return str(node)
+
+
+def allowed(user, tag):
+    if tag in ("var", "lit") and user.active:
+        return user.vip
+    return False
+'''
+    under_if = {f.symbol for f in extract("x.py", parse("python", printer), printer) if "predicate" in str(f.tree)}
+    assert under_if == {"allowed"}, under_if

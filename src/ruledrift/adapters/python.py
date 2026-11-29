@@ -113,6 +113,9 @@ def extract(file: str, tree: Tree, source: bytes, notes: list[str] | None = None
                         preceding.extend((test, False) for test in reversed(tests))
                     sibling = sibling.prev_named_sibling
                 context = [*context, *reversed(preceding)]
+                if context and not _returns_boolean(scope):
+                    # a printer or builder returning a value under an if answers "what", not "yes or no"
+                    predicates = [p for p in predicates if p[2]]
         for expressions, form, decision in predicates:
             negated = _unwrap(expressions[0]) if len(expressions) == 1 else None
             if (node.type == "if_statement" and negated is not None and negated.type == "not_operator"
@@ -307,6 +310,24 @@ def _callee_name(call: Node, source: bytes) -> str:
 
 def _negated(node: Node) -> Node | None:
     return node.child_by_field_name("argument") if node.type == "not_operator" else None
+
+
+_BOOLEAN_VALUES = {"true", "false", "comparison_operator", "boolean_operator", "not_operator"}
+
+
+def _returns_boolean(scope: Node) -> bool:
+    """Some return of this function (not of a nested one) is a yes/no value."""
+    stack = list(scope.named_children)
+    while stack:
+        node = stack.pop()
+        if node.type in {"function_definition", "lambda", "class_definition"}:
+            continue
+        if node.type == "return_statement":
+            value = _return_value(node)
+            if value is not None and _unwrap(value).type in _BOOLEAN_VALUES:
+                return True
+        stack.extend(node.named_children)
+    return False
 
 
 def _statements(body: Node | None) -> list[Node]:

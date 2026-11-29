@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from typing import Any, Mapping, Sequence
 
 from ..model import Fragment
+from ..normalize import is_node
 
 
 class PatchError(ValueError):
@@ -41,9 +42,13 @@ class PatchResult:
     patched_locations: tuple[str, ...]
 
 
+def is_javascript(fragment: Fragment) -> bool:
+    return fragment.language in ("javascript", "typescript")
+
+
 def _collect_attr_base_placeholders(node: Any, out: set[str]) -> None:
     """Collect variable/placeholder names that own attributes in a Fragment tuple tree."""
-    if not isinstance(node, tuple) or not node:
+    if not is_node(node):
         return
     tag = node[0]
     if tag in ("attr", "optional_attr") and len(node) == 3:
@@ -98,7 +103,7 @@ def build_patched_condition(fragment: Fragment, original_cond: str, attribute: s
             return f"({cond}) and {obj}.{attribute}"
         return f"({cond}) or not {obj}.{attribute}"
 
-    if fragment.language in ("javascript", "typescript"):
+    if is_javascript(fragment):
         if fragment.form == "accept":
             return f"({cond}) && {obj}.{attribute}"
         return f"({cond}) || !{obj}.{attribute}"
