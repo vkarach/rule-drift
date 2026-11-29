@@ -1,0 +1,2471 @@
+[
+ {
+  "package": "coverage",
+  "label": "noise",
+  "sites": [
+   [
+    "cmdline.py",
+    807
+   ],
+   [
+    "cmdline.py",
+    817
+   ],
+   [
+    "cmdline.py",
+    1002
+   ],
+   [
+    "cmdline.py",
+    1013
+   ],
+   [
+    "cmdline.py",
+    1068
+   ]
+  ],
+  "texts": [
+   "ERR"
+  ]
+ },
+ {
+  "package": "coverage",
+  "label": "noise",
+  "sites": [
+   [
+    "sysmon.py",
+    356
+   ],
+   [
+    "sysmon.py",
+    486
+   ]
+  ],
+  "texts": [
+   "self.stats is not None"
+  ]
+ },
+ {
+  "package": "coverage",
+  "label": "noise",
+  "sites": [
+   [
+    "sqldata.py",
+    1153
+   ],
+   [
+    "sqldata.py",
+    1225
+   ],
+   [
+    "sqldata.py",
+    1225
+   ]
+  ],
+  "texts": [
+   "fromno > 0",
+   "lineno > 0",
+   "tono > 0"
+  ]
+ },
+ {
+  "package": "coverage",
+  "label": "noise",
+  "sites": [
+   [
+    "parser.py",
+    53
+   ],
+   [
+    "parser.py",
+    222
+   ]
+  ],
+  "texts": [
+   "not first_line"
+  ]
+ },
+ {
+  "package": "coverage",
+  "label": "true",
+  "sites": [
+   [
+    "results.py",
+    511
+   ],
+   [
+    "results.py",
+    525
+   ]
+  ],
+  "texts": [
+   "fail_under == 100.0 and total != 100.0"
+  ]
+ },
+ {
+  "package": "coverage",
+  "label": "true",
+  "sites": [
+   [
+    "jsonreport.py",
+    110
+   ],
+   [
+    "lcovreport.py",
+    212
+   ]
+  ],
+  "texts": [
+   "self.total.n_statements and self.total.pc_covered"
+  ]
+ },
+ {
+  "package": "coverage",
+  "label": "true",
+  "sites": [
+   [
+    "lcovreport.py",
+    227
+   ],
+   [
+    "xmlreport.py",
+    189
+   ]
+  ],
+  "texts": [
+   "analysis.numbers.n_statements == 0",
+   "self.config.skip_empty"
+  ]
+ },
+ {
+  "package": "coverage",
+  "label": "true",
+  "sites": [
+   [
+    "collector.py",
+    311
+   ],
+   [
+    "collector.py",
+    348
+   ]
+  ],
+  "texts": [
+   "self.core.systrace and self.threading",
+   "self.threading"
+  ]
+ },
+ {
+  "package": "coverage",
+  "label": "noise",
+  "sites": [
+   [
+    "sqldata.py",
+    1161
+   ],
+   [
+    "sqldata.py",
+    1197
+   ]
+  ],
+  "texts": [
+   "list(cur)",
+   "list(nums)"
+  ]
+ },
+ {
+  "package": "coverage",
+  "label": "noise",
+  "sites": [
+   [
+    "parser.py",
+    277
+   ],
+   [
+    "parser.py",
+    412
+   ]
+  ],
+  "texts": [
+   "end < 0",
+   "lineno < 0"
+  ]
+ },
+ {
+  "package": "coverage",
+  "label": "true",
+  "sites": [
+   [
+    "sqldata.py",
+    1161
+   ],
+   [
+    "sqldata.py",
+    1197
+   ]
+  ],
+  "texts": [
+   "self._query_context_ids is not None"
+  ]
+ },
+ {
+  "package": "coverage",
+  "label": "noise",
+  "sites": [
+   [
+    "inorout.py",
+    151
+   ],
+   [
+    "inorout.py",
+    190
+   ]
+  ],
+  "texts": [
+   "detail.exists and detail.venv is not None",
+   "detail.venv is not None"
+  ]
+ },
+ {
+  "package": "coverage",
+  "label": "true",
+  "sites": [
+   [
+    "parser.py",
+    743
+   ],
+   [
+    "regions.py",
+    53
+   ]
+  ],
+  "texts": [
+   "isinstance(node, ast.ClassDef)"
+  ]
+ },
+ {
+  "package": "coverage",
+  "label": "noise",
+  "sites": [
+   [
+    "data.py",
+    202
+   ],
+   [
+    "data.py",
+    202
+   ]
+  ],
+  "texts": [
+   "data._debug.should(\"combine\")"
+  ]
+ },
+ {
+  "package": "crapper",
+  "label": "noise",
+  "sites": [
+   [
+    "languages/golang.py",
+    112
+   ],
+   [
+    "languages/typescript.py",
+    374
+   ]
+  ],
+  "texts": [
+   "node.type == \"method_definition\"",
+   "node.type not in {\"function_declaration\", \"method_declaration\"}"
+  ]
+ },
+ {
+  "package": "crapper",
+  "label": "noise",
+  "sites": [
+   [
+    "languages/golang.py",
+    99
+   ],
+   [
+    "runners.py",
+    920
+   ]
+  ],
+  "texts": [
+   "code != 0",
+   "module"
+  ]
+ },
+ {
+  "package": "crapper",
+  "label": "noise",
+  "sites": [
+   [
+    "coverage.py",
+    826
+   ],
+   [
+    "languages/swift.py",
+    394
+   ],
+   [
+    "runners.py",
+    139
+   ],
+   [
+    "runners.py",
+    341
+   ],
+   [
+    "runners.py",
+    689
+   ],
+   [
+    "runners.py",
+    699
+   ]
+  ],
+  "texts": [
+   "not manifest.is_file()",
+   "not path.is_file()",
+   "str(candidate)",
+   "str(path)",
+   "str(sibling)"
+  ]
+ },
+ {
+  "package": "crapper",
+  "label": "noise",
+  "sites": [
+   [
+    "languages/clojure.py",
+    385
+   ],
+   [
+    "runners.py",
+    530
+   ]
+  ],
+  "texts": [
+   "code != 0",
+   "depth == 0"
+  ]
+ },
+ {
+  "package": "crapper",
+  "label": "noise",
+  "sites": [
+   [
+    "discover.py",
+    121
+   ],
+   [
+    "runners.py",
+    256
+   ]
+  ],
+  "texts": [
+   "language_of(file) != \"typescript\" or is_test_file(file)",
+   "language_of(path) is None or is_test_file(path)"
+  ]
+ },
+ {
+  "package": "crapper",
+  "label": "noise",
+  "sites": [
+   [
+    "languages/swift.py",
+    181
+   ],
+   [
+    "languages/swift.py",
+    281
+   ]
+  ],
+  "texts": [
+   "\".\".join(dirs)",
+   "\".\".join(parts)"
+  ]
+ },
+ {
+  "package": "crapper",
+  "label": "partial",
+  "sites": [
+   [
+    "languages/clojure.py",
+    164
+   ],
+   [
+    "languages/clojure.py",
+    176
+   ],
+   [
+    "languages/clojure.py",
+    265
+   ]
+  ],
+  "texts": [
+   "ch == \"\\\\\"",
+   "depth == 1 and not in_form"
+  ]
+ },
+ {
+  "package": "crapper",
+  "label": "true",
+  "sites": [
+   [
+    "languages/golang.py",
+    37
+   ],
+   [
+    "languages/java.py",
+    43
+   ],
+   [
+    "languages/rust.py",
+    40
+   ]
+  ],
+  "texts": [
+   "node.type in _DECISIONS or binary_logic(node)"
+  ]
+ },
+ {
+  "package": "crapper",
+  "label": "noise",
+  "sites": [
+   [
+    "languages/swift.py",
+    144
+   ],
+   [
+    "languages/swift.py",
+    315
+   ]
+  ],
+  "texts": [
+   "child_text(data, child, \"simple_identifier\")",
+   "child_text(data, suffix, \"simple_identifier\")"
+  ]
+ },
+ {
+  "package": "crapper",
+  "label": "noise",
+  "sites": [
+   [
+    "coverage.py",
+    442
+   ],
+   [
+    "coverage.py",
+    558
+   ]
+  ],
+  "texts": [
+   "found"
+  ]
+ },
+ {
+  "package": "crapper",
+  "label": "noise",
+  "sites": [
+   [
+    "languages/swift.py",
+    231
+   ],
+   [
+    "languages/swift.py",
+    246
+   ]
+  ],
+  "texts": [
+   "_make(node, name, _namespace(module, data, node), path)"
+  ]
+ },
+ {
+  "package": "crapper",
+  "label": "true",
+  "sites": [
+   [
+    "languages/swift.py",
+    415
+   ],
+   [
+    "runners.py",
+    63
+   ],
+   [
+    "runners.py",
+    733
+   ]
+  ],
+  "texts": [
+   "current == stop or current.parent == current"
+  ]
+ },
+ {
+  "package": "crapper",
+  "label": "noise",
+  "sites": [
+   [
+    "languages/clojure.py",
+    45
+   ],
+   [
+    "languages/clojure.py",
+    103
+   ]
+  ],
+  "texts": [
+   "_char_literal_end(source, index)"
+  ]
+ },
+ {
+  "package": "crapper",
+  "label": "true",
+  "sites": [
+   [
+    "coverage.py",
+    576
+   ],
+   [
+    "coverage.py",
+    581
+   ]
+  ],
+  "texts": [
+   "isinstance(item, dict)"
+  ]
+ },
+ {
+  "package": "crapper",
+  "label": "noise",
+  "sites": [
+   [
+    "coverage.py",
+    569
+   ],
+   [
+    "runners.py",
+    32
+   ]
+  ],
+  "texts": [
+   "command",
+   "not isinstance(path, str) or not path"
+  ]
+ },
+ {
+  "package": "crapper",
+  "label": "noise",
+  "sites": [
+   [
+    "languages/swift.py",
+    186
+   ],
+   [
+    "languages/treesitter.py",
+    45
+   ],
+   [
+    "languages/typescript.py",
+    151
+   ]
+  ],
+  "texts": [
+   "node_text(data, ident)"
+  ]
+ },
+ {
+  "package": "crapper",
+  "label": "noise",
+  "sites": [
+   [
+    "languages/typescript.py",
+    200
+   ],
+   [
+    "languages/typescript.py",
+    230
+   ],
+   [
+    "languages/typescript.py",
+    374
+   ]
+  ],
+  "texts": [
+   "call is None or call.type != \"call_expression\"",
+   "current.type != \"call_expression\"",
+   "node.type == \"call_expression\""
+  ]
+ },
+ {
+  "package": "packaging",
+  "label": "true",
+  "sites": [
+   [
+    "_parser.py",
+    53
+   ],
+   [
+    "version.py",
+    821
+   ]
+  ],
+  "texts": [
+   "isinstance(slot_dict, dict)",
+   "isinstance(slot_dict, dict) and \"value\" in slot_dict"
+  ]
+ },
+ {
+  "package": "packaging",
+  "label": "debatable",
+  "sites": [
+   [
+    "tags.py",
+    366
+   ],
+   [
+    "tags.py",
+    379
+   ]
+  ],
+  "texts": [
+   "len(python_version) > 1 and tuple(python_version) >= (3, 2) and not threading",
+   "len(python_version) > 1 and tuple(python_version) >= (3, 2) and threading"
+  ]
+ },
+ {
+  "package": "packaging",
+  "label": "noise",
+  "sites": [
+   [
+    "markers.py",
+    250
+   ],
+   [
+    "metadata.py",
+    247
+   ]
+  ],
+  "texts": [
+   "marker",
+   "payload"
+  ]
+ },
+ {
+  "package": "packaging",
+  "label": "true",
+  "sites": [
+   [
+    "ranges.py",
+    536
+   ],
+   [
+    "ranges.py",
+    552
+   ]
+  ],
+  "texts": [
+   "(\n        version.dev == 0\n        and version.pre is None\n        and version.p",
+   "version.dev != 0 or version.pre is not None or version.local is not None"
+  ]
+ },
+ {
+  "package": "packaging",
+  "label": "debatable",
+  "sites": [
+   [
+    "ranges.py",
+    594
+   ],
+   [
+    "ranges.py",
+    1006
+   ]
+  ],
+  "texts": [
+   "isinstance(right_v, Version) and right_lower.inclusive",
+   "isinstance(version, Version) and lower.inclusive"
+  ]
+ },
+ {
+  "package": "packaging",
+  "label": "noise",
+  "sites": [
+   [
+    "_ranges.py",
+    572
+   ],
+   [
+    "ranges.py",
+    1464
+   ],
+   [
+    "ranges.py",
+    1466
+   ]
+  ],
+  "texts": [
+   "lower is not None and not isinstance(lower, Version)",
+   "parsed is None",
+   "upper is not None and not isinstance(upper, Version)"
+  ]
+ },
+ {
+  "package": "packaging",
+  "label": "true",
+  "sites": [
+   [
+    "direct_url.py",
+    53
+   ],
+   [
+    "pylock.py",
+    126
+   ]
+  ],
+  "texts": [
+   "value"
+  ]
+ },
+ {
+  "package": "packaging",
+  "label": "debatable",
+  "sites": [
+   [
+    "ranges.py",
+    723
+   ],
+   [
+    "ranges.py",
+    1006
+   ]
+  ],
+  "texts": [
+   "(\n        isinstance(right_v, BoundaryVersion)\n        and right_v.kind == Bound",
+   "upper_version.kind == BoundaryKind.AFTER_LOCALS"
+  ]
+ },
+ {
+  "package": "packaging",
+  "label": "true",
+  "sites": [
+   [
+    "specifiers.py",
+    500
+   ],
+   [
+    "specifiers.py",
+    963
+   ]
+  ],
+  "texts": [
+   "self._prereleases"
+  ]
+ },
+ {
+  "package": "packaging",
+  "label": "true",
+  "sites": [
+   [
+    "markers.py",
+    515
+   ],
+   [
+    "markers.py",
+    702
+   ]
+  ],
+  "texts": [
+   "\"extra\" in current_environment"
+  ]
+ },
+ {
+  "package": "packaging",
+  "label": "true",
+  "sites": [
+   [
+    "ranges.py",
+    2350
+   ],
+   [
+    "specifiers.py",
+    741
+   ]
+  ],
+  "texts": [
+   "effective_pre is False and parsed.is_prerelease",
+   "prereleases is False and parsed.is_prerelease"
+  ]
+ },
+ {
+  "package": "packaging",
+  "label": "noise",
+  "sites": [
+   [
+    "ranges.py",
+    1506
+   ],
+   [
+    "ranges.py",
+    1553
+   ]
+  ],
+  "texts": [
+   "self._build(\n                new_bounds,\n                admit_arbitrary=combine"
+  ]
+ },
+ {
+  "package": "packaging",
+  "label": "noise",
+  "sites": [
+   [
+    "ranges.py",
+    1722
+   ],
+   [
+    "ranges.py",
+    2347
+   ]
+  ],
+  "texts": [
+   "self._arbitrary_active()"
+  ]
+ },
+ {
+  "package": "packaging",
+  "label": "true",
+  "sites": [
+   [
+    "ranges.py",
+    1298
+   ],
+   [
+    "ranges.py",
+    2334
+   ]
+  ],
+  "texts": [
+   "bool(self._admit) or bool(self._reject)",
+   "self._admit or self._reject"
+  ]
+ },
+ {
+  "package": "packaging",
+  "label": "true",
+  "sites": [
+   [
+    "pylock.py",
+    441
+   ],
+   [
+    "pylock.py",
+    475
+   ]
+  ],
+  "texts": [
+   "self.name or _path_name(self.path) or _url_name(self.url)"
+  ]
+ },
+ {
+  "package": "packaging",
+  "label": "true",
+  "sites": [
+   [
+    "_parser.py",
+    53
+   ],
+   [
+    "markers.py",
+    627
+   ],
+   [
+    "specifiers.py",
+    540
+   ],
+   [
+    "specifiers.py",
+    995
+   ],
+   [
+    "version.py",
+    303
+   ],
+   [
+    "version.py",
+    821
+   ]
+  ],
+  "texts": [
+   "isinstance(state, tuple) and len(state) == 2",
+   "isinstance(value, tuple) and len(value) == 2",
+   "len(state) == 2"
+  ]
+ },
+ {
+  "package": "packaging",
+  "label": "true",
+  "sites": [
+   [
+    "markers.py",
+    507
+   ],
+   [
+    "markers.py",
+    694
+   ]
+  ],
+  "texts": [
+   "context == \"metadata\""
+  ]
+ },
+ {
+  "package": "packaging",
+  "label": "true",
+  "sites": [
+   [
+    "specifiers.py",
+    540
+   ],
+   [
+    "specifiers.py",
+    995
+   ],
+   [
+    "tags.py",
+    221
+   ]
+  ],
+  "texts": [
+   "len(state) == 2 and isinstance(state[1], dict)"
+  ]
+ },
+ {
+  "package": "packaging",
+  "label": "true",
+  "sites": [
+   [
+    "ranges.py",
+    2274
+   ],
+   [
+    "ranges.py",
+    2327
+   ],
+   [
+    "specifiers.py",
+    1389
+   ]
+  ],
+  "texts": [
+   "installed and parsed is not None and parsed.is_prerelease",
+   "installed and version is not None and version.is_prerelease",
+   "parsed is not None and parsed.is_prerelease"
+  ]
+ },
+ {
+  "package": "packaging",
+  "label": "noise",
+  "sites": [
+   [
+    "_parser.py",
+    407
+   ],
+   [
+    "_parser.py",
+    407
+   ]
+  ],
+  "texts": [
+   "tokenizer.rules is not DEFAULT_RULES"
+  ]
+ },
+ {
+  "package": "packaging",
+  "label": "debatable",
+  "sites": [
+   [
+    "direct_url.py",
+    66
+   ],
+   [
+    "pylock.py",
+    142
+   ]
+  ],
+  "texts": [
+   "value"
+  ]
+ },
+ {
+  "package": "packaging",
+  "label": "true",
+  "sites": [
+   [
+    "ranges.py",
+    1984
+   ],
+   [
+    "specifiers.py",
+    1555
+   ]
+  ],
+  "texts": [
+   "not found_final"
+  ]
+ },
+ {
+  "package": "packaging",
+  "label": "true",
+  "sites": [
+   [
+    "_ranges.py",
+    576
+   ],
+   [
+    "ranges.py",
+    1955
+   ]
+  ],
+  "texts": [
+   "parsed is not None and parsed.is_prerelease",
+   "prereleases is False and parsed.is_prerelease"
+  ]
+ },
+ {
+  "package": "pathspec",
+  "label": "partial",
+  "sites": [
+   [
+    "_backends/hyperscan/gitignore.py",
+    118
+   ],
+   [
+    "_backends/re2/gitignore.py",
+    85
+   ],
+   [
+    "util.py",
+    592
+   ]
+  ],
+  "texts": [
+   "isinstance(regex, str)",
+   "not isinstance(name, str)"
+  ]
+ },
+ {
+  "package": "pathspec",
+  "label": "noise",
+  "sites": [
+   [
+    "patterns/gitignore/basic.py",
+    262
+   ],
+   [
+    "patterns/gitignore/spec.py",
+    297
+   ]
+  ],
+  "texts": [
+   "i == end",
+   "seg == '*'"
+  ]
+ },
+ {
+  "package": "pathspec",
+  "label": "true",
+  "sites": [
+   [
+    "util.py",
+    111
+   ],
+   [
+    "util.py",
+    455
+   ]
+  ],
+  "texts": [
+   "pattern.include is not None and pattern.match_file(file) is not None"
+  ]
+ },
+ {
+  "package": "pathspec",
+  "label": "true",
+  "sites": [
+   [
+    "patterns/gitignore/basic.py",
+    262
+   ],
+   [
+    "patterns/gitignore/spec.py",
+    297
+   ]
+  ],
+  "texts": [
+   "seg == '*'"
+  ]
+ },
+ {
+  "package": "pathspec",
+  "label": "true",
+  "sites": [
+   [
+    "patterns/gitignore/basic.py",
+    53
+   ],
+   [
+    "patterns/gitignore/spec.py",
+    76
+   ]
+  ],
+  "texts": [
+   "pattern_segs[0] != '**'"
+  ]
+ },
+ {
+  "package": "pathspec",
+  "label": "true",
+  "sites": [
+   [
+    "patterns/gitignore/basic.py",
+    94
+   ],
+   [
+    "patterns/gitignore/spec.py",
+    117
+   ]
+  ],
+  "texts": [
+   "(\n\t\t\tseg_count == 2\n\t\t\tand pattern_segs[0] == '**'\n\t\t\tand pattern_segs[1] == '*'"
+  ]
+ },
+ {
+  "package": "pathspec",
+  "label": "true",
+  "sites": [
+   [
+    "_backends/hyperscan/gitignore.py",
+    118
+   ],
+   [
+    "_backends/re2/gitignore.py",
+    85
+   ]
+  ],
+  "texts": [
+   "regex_str.endswith(_DIR_MARK_OPT)"
+  ]
+ },
+ {
+  "package": "pathspec",
+  "label": "true",
+  "sites": [
+   [
+    "patterns/gitignore/basic.py",
+    239
+   ],
+   [
+    "patterns/gitignore/spec.py",
+    265
+   ]
+  ],
+  "texts": [
+   "regex is not None and return_type is bytes"
+  ]
+ },
+ {
+  "package": "pathspec",
+  "label": "true",
+  "sites": [
+   [
+    "patterns/gitignore/basic.py",
+    262
+   ],
+   [
+    "patterns/gitignore/spec.py",
+    297
+   ]
+  ],
+  "texts": [
+   "i == 0"
+  ]
+ },
+ {
+  "package": "pathspec",
+  "label": "true",
+  "sites": [
+   [
+    "patterns/gitignore/base.py",
+    44
+   ],
+   [
+    "patterns/gitignore/basic.py",
+    147
+   ],
+   [
+    "patterns/gitignore/spec.py",
+    173
+   ]
+  ],
+  "texts": [
+   "isinstance(pattern, bytes)",
+   "isinstance(s, bytes)"
+  ]
+ },
+ {
+  "package": "pathspec",
+  "label": "true",
+  "sites": [
+   [
+    "util.py",
+    245
+   ],
+   [
+    "util.py",
+    358
+   ]
+  ],
+  "texts": [
+   "on_error is not None and not callable(on_error)"
+  ]
+ },
+ {
+  "package": "pathspec",
+  "label": "true",
+  "sites": [
+   [
+    "patterns/gitignore/basic.py",
+    262
+   ],
+   [
+    "patterns/gitignore/spec.py",
+    297
+   ]
+  ],
+  "texts": [
+   "i < end"
+  ]
+ },
+ {
+  "package": "pathspec",
+  "label": "true",
+  "sites": [
+   [
+    "patterns/gitignore/basic.py",
+    262
+   ],
+   [
+    "patterns/gitignore/spec.py",
+    297
+   ]
+  ],
+  "texts": [
+   "i == 0"
+  ]
+ },
+ {
+  "package": "pathspec",
+  "label": "true",
+  "sites": [
+   [
+    "_backends/hyperscan/pathspec.py",
+    63
+   ],
+   [
+    "_backends/re2/pathspec.py",
+    60
+   ]
+  ],
+  "texts": [
+   "patterns and not isinstance(patterns[0], RegexPattern)"
+  ]
+ },
+ {
+  "package": "pathspec",
+  "label": "true",
+  "sites": [
+   [
+    "patterns/gitignore/basic.py",
+    262
+   ],
+   [
+    "patterns/gitignore/spec.py",
+    297
+   ]
+  ],
+  "texts": [
+   "need_slash"
+  ]
+ },
+ {
+  "package": "pygments",
+  "label": "true",
+  "sites": [
+   [
+    "lexer.py",
+    391
+   ],
+   [
+    "lexer.py",
+    715
+   ],
+   [
+    "lexer.py",
+    800
+   ]
+  ],
+  "texts": [
+   "type(action) is _TokenType"
+  ]
+ },
+ {
+  "package": "pygments",
+  "label": "true",
+  "sites": [
+   [
+    "formatters/other.py",
+    85
+   ],
+   [
+    "lexers/special.py",
+    81
+   ]
+  ],
+  "texts": [
+   "self.compress == 'bz2'"
+  ]
+ },
+ {
+  "package": "pygments",
+  "label": "noise",
+  "sites": [
+   [
+    "formatters/html.py",
+    431
+   ],
+   [
+    "lexers/_php_builtins.py",
+    3286
+   ]
+  ],
+  "texts": [
+   "linenos",
+   "module == 'Filesystem'"
+  ]
+ },
+ {
+  "package": "pygments",
+  "label": "noise",
+  "sites": [
+   [
+    "lexers/dylan.py",
+    95
+   ],
+   [
+    "lexers/modula2.py",
+    1465
+   ]
+  ],
+  "texts": [
+   "lowercase_value in self.builtins",
+   "value in self.builtins"
+  ]
+ },
+ {
+  "package": "pygments",
+  "label": "noise",
+  "sites": [
+   [
+    "formatters/html.py",
+    880
+   ],
+   [
+    "formatters/irc.py",
+    77
+   ]
+  ],
+  "texts": [
+   "line",
+   "text"
+  ]
+ },
+ {
+  "package": "pygments",
+  "label": "noise",
+  "sites": [
+   [
+    "filters/__init__.py",
+    847
+   ],
+   [
+    "lexers/robotframework.py",
+    388
+   ]
+  ],
+  "texts": [
+   "spaces",
+   "value"
+  ]
+ },
+ {
+  "package": "pygments",
+  "label": "true",
+  "sites": [
+   [
+    "lexers/__init__.py",
+    99
+   ],
+   [
+    "lexers/__init__.py",
+    124
+   ]
+  ],
+  "texts": [
+   "name not in _lexer_cache"
+  ]
+ },
+ {
+  "package": "pygments",
+  "label": "true",
+  "sites": [
+   [
+    "cmdline.py",
+    69
+   ],
+   [
+    "cmdline.py",
+    88
+   ]
+  ],
+  "texts": [
+   "what == 'filter'"
+  ]
+ },
+ {
+  "package": "pygments",
+  "label": "true",
+  "sites": [
+   [
+    "formatters/irc.py",
+    142
+   ],
+   [
+    "formatters/latex.py",
+    406
+   ]
+  ],
+  "texts": [
+   "spl[-1]"
+  ]
+ },
+ {
+  "package": "pygments",
+  "label": "true",
+  "sites": [
+   [
+    "lexer.py",
+    715
+   ],
+   [
+    "lexer.py",
+    800
+   ]
+  ],
+  "texts": [
+   "new_state == '#push'"
+  ]
+ },
+ {
+  "package": "pygments",
+  "label": "true",
+  "sites": [
+   [
+    "lexers/templates.py",
+    143
+   ],
+   [
+    "lexers/templates.py",
+    1435
+   ],
+   [
+    "lexers/templates.py",
+    1683
+   ],
+   [
+    "lexers/templates.py",
+    1728
+   ]
+  ],
+  "texts": [
+   "'<%' in text and '%>' in text"
+  ]
+ },
+ {
+  "package": "pygments",
+  "label": "noise",
+  "sites": [
+   [
+    "lexers/__init__.py",
+    288
+   ],
+   [
+    "lexers/__init__.py",
+    334
+   ]
+  ],
+  "texts": [
+   "lexer(**options)"
+  ]
+ },
+ {
+  "package": "pygments",
+  "label": "true",
+  "sites": [
+   [
+    "formatters/terminal256.py",
+    238
+   ],
+   [
+    "formatters/terminal256.py",
+    333
+   ]
+  ],
+  "texts": [
+   "self.useunderline and ndef['underline']"
+  ]
+ },
+ {
+  "package": "pygments",
+  "label": "true",
+  "sites": [
+   [
+    "lexers/perl.py",
+    570
+   ],
+   [
+    "lexers/perl.py",
+    582
+   ]
+  ],
+  "texts": [
+   "len(stack) > 2 and stack[-2] == 'token'"
+  ]
+ },
+ {
+  "package": "pygments",
+  "label": "true",
+  "sites": [
+   [
+    "formatters/terminal256.py",
+    240
+   ],
+   [
+    "formatters/terminal256.py",
+    335
+   ]
+  ],
+  "texts": [
+   "self.useitalic and ndef['italic']"
+  ]
+ },
+ {
+  "package": "pygments",
+  "label": "true",
+  "sites": [
+   [
+    "formatters/terminal256.py",
+    236
+   ],
+   [
+    "formatters/terminal256.py",
+    331
+   ]
+  ],
+  "texts": [
+   "self.usebold and ndef['bold']"
+  ]
+ },
+ {
+  "package": "pygments",
+  "label": "true",
+  "sites": [
+   [
+    "lexers/haskell.py",
+    493
+   ],
+   [
+    "lexers/python.py",
+    1202
+   ]
+  ],
+  "texts": [
+   "token is Name and value in self.EXTRA_KEYWORDS"
+  ]
+ },
+ {
+  "package": "pygments",
+  "label": "true",
+  "sites": [
+   [
+    "lexer.py",
+    715
+   ],
+   [
+    "lexer.py",
+    800
+   ]
+  ],
+  "texts": [
+   "state == '#push'"
+  ]
+ },
+ {
+  "package": "pygments",
+  "label": "true",
+  "sites": [
+   [
+    "cmdline.py",
+    69
+   ],
+   [
+    "cmdline.py",
+    88
+   ]
+  ],
+  "texts": [
+   "what == 'formatter'"
+  ]
+ },
+ {
+  "package": "pygments",
+  "label": "true",
+  "sites": [
+   [
+    "cmdline.py",
+    311
+   ],
+   [
+    "cmdline.py",
+    406
+   ]
+  ],
+  "texts": [
+   "'.py' in name"
+  ]
+ },
+ {
+  "package": "pygments",
+  "label": "true",
+  "sites": [
+   [
+    "cmdline.py",
+    311
+   ],
+   [
+    "cmdline.py",
+    406
+   ]
+  ],
+  "texts": [
+   "filename and name"
+  ]
+ },
+ {
+  "package": "pygments",
+  "label": "partial",
+  "sites": [
+   [
+    "formatters/groff.py",
+    162
+   ],
+   [
+    "formatters/rtf.py",
+    285
+   ],
+   [
+    "formatters/terminal.py",
+    120
+   ]
+  ],
+  "texts": [
+   "self.linenos",
+   "value.endswith(\"\\n\")"
+  ]
+ },
+ {
+  "package": "pygments",
+  "label": "noise",
+  "sites": [
+   [
+    "formatters/html.py",
+    469
+   ],
+   [
+    "formatters/html.py",
+    477
+   ]
+  ],
+  "texts": [
+   "cclass or ''",
+   "cls or ''"
+  ]
+ },
+ {
+  "package": "pygments",
+  "label": "true",
+  "sites": [
+   [
+    "formatters/__init__.py",
+    30
+   ],
+   [
+    "lexers/__init__.py",
+    37
+   ]
+  ],
+  "texts": [
+   "pattern.match(fn)"
+  ]
+ },
+ {
+  "package": "coverage",
+  "label": "noise",
+  "sites": [
+   [
+    "plugin.py",
+    610
+   ],
+   [
+    "plugin.py",
+    613
+   ]
+  ],
+  "texts": [
+   "isinstance(other, FileReporter) and self.filename < other.filename",
+   "isinstance(other, FileReporter) and self.filename == other.filename"
+  ]
+ },
+ {
+  "package": "coverage",
+  "label": "noise",
+  "sites": [
+   [
+    "pytracer.py",
+    340
+   ],
+   [
+    "pytracer.py",
+    358
+   ]
+  ],
+  "texts": [
+   "self.thread is None",
+   "self.thread is not None"
+  ]
+ },
+ {
+  "package": "coverage",
+  "label": "noise",
+  "sites": [
+   [
+    "control.py",
+    561
+   ],
+   [
+    "control.py",
+    565
+   ]
+  ],
+  "texts": [
+   "not should_skip",
+   "self.config.parallel and not os.path.exists(self.config.data_file)"
+  ]
+ },
+ {
+  "package": "coverage",
+  "label": "noise",
+  "sites": [
+   [
+    "sqlitedb.py",
+    161
+   ],
+   [
+    "sqlitedb.py",
+    170
+   ]
+  ],
+  "texts": [
+   "self.con is not None"
+  ]
+ },
+ {
+  "package": "coverage",
+  "label": "true",
+  "sites": [
+   [
+    "sysmon.py",
+    266
+   ],
+   [
+    "sysmon.py",
+    332
+   ]
+  ],
+  "texts": [
+   "env.PYBEHAVIOR.branch_right_left"
+  ]
+ },
+ {
+  "package": "crapper",
+  "label": "noise",
+  "sites": [
+   [
+    "languages/rust.py",
+    60
+   ],
+   [
+    "languages/rust.py",
+    63
+   ]
+  ],
+  "texts": [
+   "node_text(data, item)",
+   "node_text(data, node)"
+  ]
+ },
+ {
+  "package": "packaging",
+  "label": "noise",
+  "sites": [
+   [
+    "_ranges.py",
+    217
+   ],
+   [
+    "_ranges.py",
+    237
+   ],
+   [
+    "_ranges.py",
+    255
+   ],
+   [
+    "_ranges.py",
+    300
+   ],
+   [
+    "_ranges.py",
+    319
+   ]
+  ],
+  "texts": [
+   "other.version < self.version",
+   "self.version < other.version"
+  ]
+ },
+ {
+  "package": "packaging",
+  "label": "noise",
+  "sites": [
+   [
+    "version.py",
+    631
+   ],
+   [
+    "version.py",
+    658
+   ],
+   [
+    "version.py",
+    685
+   ],
+   [
+    "version.py",
+    712
+   ],
+   [
+    "version.py",
+    739
+   ],
+   [
+    "version.py",
+    766
+   ]
+  ],
+  "texts": [
+   "self._key_cache != other._key_cache",
+   "self._key_cache < other._key_cache",
+   "self._key_cache <= other._key_cache",
+   "self._key_cache == other._key_cache",
+   "self._key_cache > other._key_cache",
+   "self._key_cache >= other._key_cache"
+  ]
+ },
+ {
+  "package": "packaging",
+  "label": "noise",
+  "sites": [
+   [
+    "_ranges.py",
+    217
+   ],
+   [
+    "_ranges.py",
+    237
+   ],
+   [
+    "_ranges.py",
+    255
+   ],
+   [
+    "_ranges.py",
+    300
+   ],
+   [
+    "_ranges.py",
+    319
+   ]
+  ],
+  "texts": [
+   "other_key < self_key",
+   "self_key < other_key"
+  ]
+ },
+ {
+  "package": "packaging",
+  "label": "debatable",
+  "sites": [
+   [
+    "ranges.py",
+    387
+   ],
+   [
+    "ranges.py",
+    998
+   ]
+  ],
+  "texts": [
+   "(\n        not isinstance(left_v, Version)\n        or left_upper.inclus",
+   "isinstance(upper.version, Version) and not upper.inclusive"
+  ]
+ },
+ {
+  "package": "packaging",
+  "label": "noise",
+  "sites": [
+   [
+    "_ranges.py",
+    243
+   ],
+   [
+    "_ranges.py",
+    307
+   ],
+   [
+    "ranges.py",
+    700
+   ]
+  ],
+  "texts": [
+   "not lower.inclusive",
+   "not self.inclusive and other.inclusive",
+   "other.inclusive and not self.inclusive"
+  ]
+ },
+ {
+  "package": "packaging",
+  "label": "noise",
+  "sites": [
+   [
+    "_ranges.py",
+    201
+   ],
+   [
+    "_ranges.py",
+    206
+   ],
+   [
+    "_ranges.py",
+    228
+   ],
+   [
+    "_ranges.py",
+    246
+   ]
+  ],
+  "texts": [
+   "NotImplemented"
+  ]
+ },
+ {
+  "package": "packaging",
+  "label": "noise",
+  "sites": [
+   [
+    "_ranges.py",
+    209
+   ],
+   [
+    "_ranges.py",
+    312
+   ]
+  ],
+  "texts": [
+   "other.version is not None"
+  ]
+ },
+ {
+  "package": "packaging",
+  "label": "true",
+  "sites": [
+   [
+    "ranges.py",
+    2347
+   ],
+   [
+    "specifiers.py",
+    741
+   ]
+  ],
+  "texts": [
+   "parsed is None or effective_pre is False and parsed.is_prerelease",
+   "prereleases is False and parsed.is_prerelease"
+  ]
+ },
+ {
+  "package": "packaging",
+  "label": "debatable",
+  "sites": [
+   [
+    "ranges.py",
+    382
+   ],
+   [
+    "ranges.py",
+    1006
+   ]
+  ],
+  "texts": [
+   "isinstance(lower.version, Version) and lower.inclusive",
+   "isinstance(right_v, Version) and right_lower.inclusive"
+  ]
+ },
+ {
+  "package": "packaging",
+  "label": "true",
+  "sites": [
+   [
+    "pylock.py",
+    754
+   ],
+   [
+    "pylock.py",
+    795
+   ]
+  ],
+  "texts": [
+   "package.requires_python and not package.requires_python.contains(\n    ",
+   "self.requires_python and not self.requires_python.contains(\n          "
+  ]
+ },
+ {
+  "package": "packaging",
+  "label": "noise",
+  "sites": [
+   [
+    "ranges.py",
+    1728
+   ],
+   [
+    "ranges.py",
+    1734
+   ],
+   [
+    "ranges.py",
+    1744
+   ],
+   [
+    "ranges.py",
+    2392
+   ]
+  ],
+  "texts": [
+   "NotImplemented"
+  ]
+ },
+ {
+  "package": "packaging",
+  "label": "noise",
+  "sites": [
+   [
+    "ranges.py",
+    142
+   ],
+   [
+    "ranges.py",
+    144
+   ]
+  ],
+  "texts": [
+   "list(left)",
+   "list(right)"
+  ]
+ },
+ {
+  "package": "packaging",
+  "label": "noise",
+  "sites": [
+   [
+    "version.py",
+    631
+   ],
+   [
+    "version.py",
+    658
+   ],
+   [
+    "version.py",
+    685
+   ],
+   [
+    "version.py",
+    712
+   ],
+   [
+    "version.py",
+    739
+   ],
+   [
+    "version.py",
+    766
+   ]
+  ],
+  "texts": [
+   "self._key_cache is None"
+  ]
+ },
+ {
+  "package": "packaging",
+  "label": "noise",
+  "sites": [
+   [
+    "_ranges.py",
+    203
+   ],
+   [
+    "_ranges.py",
+    286
+   ]
+  ],
+  "texts": [
+   "self.version == other.version and self.inclusive == other.inclusive"
+  ]
+ },
+ {
+  "package": "packaging",
+  "label": "noise",
+  "sites": [
+   [
+    "_ranges.py",
+    224
+   ],
+   [
+    "_ranges.py",
+    325
+   ]
+  ],
+  "texts": [
+   "self.inclusive and not other.inclusive"
+  ]
+ },
+ {
+  "package": "packaging",
+  "label": "noise",
+  "sites": [
+   [
+    "markers.py",
+    601
+   ],
+   [
+    "markers.py",
+    642
+   ],
+   [
+    "markers.py",
+    651
+   ]
+  ],
+  "texts": [
+   "NotImplemented"
+  ]
+ },
+ {
+  "package": "packaging",
+  "label": "noise",
+  "sites": [
+   [
+    "_ranges.py",
+    284
+   ],
+   [
+    "_ranges.py",
+    289
+   ],
+   [
+    "_ranges.py",
+    310
+   ]
+  ],
+  "texts": [
+   "NotImplemented"
+  ]
+ },
+ {
+  "package": "packaging",
+  "label": "noise",
+  "sites": [
+   [
+    "version.py",
+    631
+   ],
+   [
+    "version.py",
+    658
+   ],
+   [
+    "version.py",
+    685
+   ],
+   [
+    "version.py",
+    712
+   ],
+   [
+    "version.py",
+    739
+   ],
+   [
+    "version.py",
+    766
+   ]
+  ],
+  "texts": [
+   "other._key_cache is None"
+  ]
+ },
+ {
+  "package": "packaging",
+  "label": "noise",
+  "sites": [
+   [
+    "version.py",
+    149
+   ],
+   [
+    "version.py",
+    155
+   ],
+   [
+    "version.py",
+    161
+   ],
+   [
+    "version.py",
+    167
+   ],
+   [
+    "version.py",
+    173
+   ],
+   [
+    "version.py",
+    179
+   ],
+   [
+    "version.py",
+    652
+   ],
+   [
+    "version.py",
+    679
+   ],
+   [
+    "version.py",
+    706
+   ],
+   [
+    "version.py",
+    733
+   ],
+   [
+    "version.py",
+    760
+   ],
+   [
+    "version.py",
+    787
+   ]
+  ],
+  "texts": [
+   "NotImplemented"
+  ]
+ },
+ {
+  "package": "pathspec",
+  "label": "noise",
+  "sites": [
+   [
+    "gitignore.py",
+    62
+   ],
+   [
+    "pathspec.py",
+    122
+   ],
+   [
+    "pathspec.py",
+    132
+   ],
+   [
+    "pathspec.py",
+    143
+   ]
+  ],
+  "texts": [
+   "NotImplemented"
+  ]
+ },
+ {
+  "package": "pluggy",
+  "label": "debatable",
+  "sites": [
+   [
+    "_caller.py",
+    130
+   ],
+   [
+    "_caller.py",
+    135
+   ]
+  ],
+  "texts": [
+   "hookimpl.hookwrapper or hookimpl.wrapper",
+   "method.hookwrapper or method.wrapper"
+  ]
+ },
+ {
+  "package": "pygments",
+  "label": "noise",
+  "sites": [
+   [
+    "lexers/dylan.py",
+    265
+   ],
+   [
+    "lexers/erlang.py",
+    170
+   ],
+   [
+    "lexers/erlang.py",
+    503
+   ],
+   [
+    "lexers/ruby.py",
+    422
+   ]
+  ],
+  "texts": [
+   "curcode"
+  ]
+ },
+ {
+  "package": "pygments",
+  "label": "true",
+  "sites": [
+   [
+    "lexers/objective.py",
+    184
+   ],
+   [
+    "lexers/objective.py",
+    514
+   ]
+  ],
+  "texts": [
+   "value in COCOA_INTERFACES or value in COCOA_PROTOCOLS \\\n              "
+  ]
+ },
+ {
+  "package": "pygments",
+  "label": "noise",
+  "sites": [
+   [
+    "formatters/svg.py",
+    131
+   ],
+   [
+    "formatters/svg.py",
+    150
+   ]
+  ],
+  "texts": [
+   "counter % counter_step == 0",
+   "self.linenos and counter % counter_step == 0"
+  ]
+ },
+ {
+  "package": "pygments",
+  "label": "true",
+  "sites": [
+   [
+    "lexers/crystal.py",
+    64
+   ],
+   [
+    "lexers/ruby.py",
+    66
+   ]
+  ],
+  "texts": [
+   "check == hdname"
+  ]
+ },
+ {
+  "package": "pygments",
+  "label": "debatable",
+  "sites": [
+   [
+    "lexers/ml.py",
+    84
+   ],
+   [
+    "lexers/ml.py",
+    94
+   ]
+  ],
+  "texts": [
+   "match.group(1) in self.symbolicid_reserved",
+   "str in self.symbolicid_reserved"
+  ]
+ },
+ {
+  "package": "pygments",
+  "label": "noise",
+  "sites": [
+   [
+    "lexers/crystal.py",
+    64
+   ],
+   [
+    "lexers/ruby.py",
+    66
+   ]
+  ],
+  "texts": [
+   "lines",
+   "tolerant"
+  ]
+ }
+]

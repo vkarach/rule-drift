@@ -18,8 +18,15 @@ _CONDITIONS = {
 }
 _LITERALS = {"false", "float", "integer", "none", "string", "true"}
 _COMPARISON_OPERATORS = {"==", "!=", "<", "<=", ">", ">="}
-_SITES = frozenset({
-    "assert_statement", "elif_clause", "if_clause", "if_statement", "lambda", "return_statement", "while_statement",
+# `while` and `assert` are left out on purpose: on real code they hold loop bounds and invariants
+# (`i < len(xs)`, `self.con is not None`), which repeat without being copies of a rule.
+_SITES = frozenset({"elif_clause", "if_clause", "if_statement", "lambda", "return_statement"})
+_SENTINELS = frozenset({"NotImplemented", "Ellipsis"})
+# Builtins and string methods whose result is a value, never a yes/no answer.
+_VALUE_CALLS = frozenset({
+    "str", "repr", "int", "float", "list", "dict", "tuple", "set", "frozenset", "sorted", "reversed",
+    "sum", "min", "max", "len", "abs", "round", "format", "join", "replace", "strip", "lstrip",
+    "rstrip", "lower", "upper", "split", "rsplit", "encode", "decode", "copy",
 })
 _FOLDABLE = _CONDITIONS | _LITERALS | {"subscript", "unary_operator"}
 _QUANTIFIERS = {"all": "and", "any": "or"}
@@ -69,10 +76,6 @@ def extract(file: str, tree: Tree, source: bytes, notes: list[str] | None = None
         values.inlined.clear()
         if node.type in {"if_statement", "elif_clause"}:
             predicates = _branch_predicates(node, source, grouped_guards, chained, values.inlined, note)
-        elif node.type in {"assert_statement", "while_statement"}:
-            test = node.child_by_field_name("condition") if node.type == "while_statement" else _return_value(node)
-            expressions = _accept_condition(test)
-            predicates = [(expressions, "accept", "loop" if node.type == "while_statement" else "assert")] if expressions else []
         elif node.type == "if_clause":
             clauses = node.parent.named_children
             loops = [c for c in clauses if c.type == "for_in_clause"]
@@ -229,6 +232,8 @@ def _value_predicates(
     if value is None:
         return []
     inner = _unwrap(value)
+    if inner.type == "identifier" and _text(inner, source) in _SENTINELS and _text(inner, source) not in local_names:
+        return []  # `return NotImplemented` hands the operation back, it tests nothing
     if inner.type == "identifier" and node.type == "return_statement":
         assigned = _adjacent_definition(node, inner, source)
         if assigned is not None:
@@ -238,7 +243,11 @@ def _value_predicates(
             if resolved is not None:
                 value, inner = resolved, _unwrap(resolved)
             else:
+                # `return node`: what the local holds is unknown, only the enclosing ifs would compare
                 note(node, "unresolved return value")
+                return []
+    if node.type == "return_statement" and _returns_value(inner, source, local_names):
+        return []
     if inner.type == "dictionary":
         predicates = []
         for pair in inner.named_children:
@@ -265,6 +274,30 @@ def _value_predicates(
     if inner.type == "call":
         note(node, "call result treated symbolically")
     return [(expressions, "accept", "")] if expressions else []
+
+
+def _returns_value(inner: Node, source: bytes, local_names: set[str]) -> bool:
+    """A returned expression that gives a value, not a decision.
+
+    `return sep.join(parts)`, `return list(x)`; `return cls or ''` (a value with a fallback);
+    `return ERR` (a module constant written in capitals).
+    """
+    if inner.type == "call":
+        return _callee_name(inner, source) in _VALUE_CALLS
+    if inner.type == "boolean_operator" and inner.child_by_field_name("operator").type == "or":
+        fallback = _unwrap(inner.child_by_field_name("right"))
+        return fallback.type in {"string", "integer", "float", "list", "dictionary", "tuple"}
+    if inner.type == "identifier":
+        name = _text(inner, source)
+        return name not in local_names and name.isupper() and len(name) > 1
+    return False
+
+
+def _callee_name(call: Node, source: bytes) -> str:
+    callee = call.child_by_field_name("function")
+    if callee is not None and callee.type == "attribute":
+        callee = callee.child_by_field_name("attribute")
+    return _text(callee, source)
 
 
 def _negated(node: Node) -> Node | None:

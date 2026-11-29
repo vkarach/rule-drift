@@ -165,7 +165,8 @@ def _against_base(findings: list[Finding], changed: changes.Changes, base: list[
             # more copies of a rule the base already had, drift keeps its higher rule
             if rule == "RD001" and 0 < existing[_form(finding.locations[0])] < finding.edits_required:
                 rule = "RD003"
-                finding = replace(finding, rule=rule, risk=risk.for_rule(rule))
+                # a finding judged LOW (shape checks) stays non-blocking as a new copy too
+                finding = replace(finding, rule=rule, risk="LOW" if finding.risk == "LOW" else risk.for_rule(rule))
             hint = hints.build_hint(rule, list(finding.locations), finding.difference, touched)
             finding = replace(finding, hint=hint, introduced_by_patch=True)
         result.append(finding)
