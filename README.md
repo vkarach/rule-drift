@@ -214,6 +214,18 @@ Runs every example and odd inputs — empty folder, syntax error, a file not in 
 file, a bad config, git with `--base` — and compares exit codes and output with the expected ones.
 The odd inputs are created in a temporary folder. Exit 0 means all 58 cases behave as expected.
 
+## Mutation matrix
+
+```
+uv run python tools/mutation_matrix.py
+```
+
+Writes one rule in two files: the original and a copy in another code form, unchanged (RD001
+expected) or with one change (RD002 expected). The changes are a missing or added term, `or`
+instead of `and`, a different number, boundary or string, and a negated term. Prints the score of
+each form and the total; `--all` lists every miss. Exit 0 means all cases are as expected. It
+measures what is detected, not false alarms on correct code.
+
 ## How it works
 
 1. tree-sitter parses Python and JavaScript; a file with a syntax error is still analysed where possible.
