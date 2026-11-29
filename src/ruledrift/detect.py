@@ -90,6 +90,10 @@ _Alignment = tuple[tuple, tuple, dict[str, str], dict[str, str]]
 class _UnionFind:
     def __init__(self, n: int) -> None:
         self.parent = list(range(n))
+        self.members = [1] * n
+
+    def size(self, x: int) -> int:
+        return self.members[self.find(x)]
 
     def find(self, x: int) -> int:
         while self.parent[x] != x:
@@ -100,10 +104,9 @@ class _UnionFind:
     def union(self, a: int, b: int) -> None:
         ra, rb = self.find(a), self.find(b)
         if ra != rb:
-            if ra < rb:
-                self.parent[rb] = ra
-            else:
-                self.parent[ra] = rb
+            root, child = sorted((ra, rb))
+            self.parent[child] = root
+            self.members[root] += self.members[child]
 
 
 def _frag_sort_key(frag: Fragment) -> tuple[str, int, int, int, int, str]:
@@ -422,6 +425,7 @@ def _check_aligned_pair_drift(
 
 
 _CONNECTIVES = frozenset({"and", "or", "not"})
+_LARGE_GROUP = 25
 _OPERATOR_SLOT = frozenset({"cmp", "predicate"})  # node[1] is an operator such as ">"
 
 
@@ -518,17 +522,19 @@ def _sites(items: Iterable[_NormItem], limit: int = 3) -> str:
     return f"{shown} +{len(locs) - limit} more" if len(locs) > limit else shown
 
 
+def _term_index(items: Sequence[_NormItem]) -> dict[str, set[int]]:
+    index: dict[str, set[int]] = {}
+    for position, item in enumerate(items):
+        for term in _conjunctive_terms(item.norm_tree):
+            index.setdefault(render_tree(term, human=True), set()).add(position)
+    return index
+
+
 def _copies_on_each_side(
-    items: Sequence[_NormItem], first: tuple, second: tuple,
+    items: Sequence[_NormItem], index: Mapping[str, set[int]], first: tuple, second: tuple,
 ) -> tuple[list[_NormItem], list[_NormItem]]:
-    keys = render_tree(first, human=True), render_tree(second, human=True)
-    sides: tuple[list[_NormItem], list[_NormItem]] = ([], [])
-    for item in items:
-        shown = {render_tree(term, human=True) for term in _conjunctive_terms(item.norm_tree)}
-        has_first, has_second = (key in shown for key in keys)
-        if has_first != has_second:
-            sides[has_second].append(item)
-    return sides
+    near, far = (index.get(render_tree(term, human=True), set()) for term in (first, second))
+    return [items[i] for i in sorted(near - far)], [items[i] for i in sorted(far - near)]
 
 
 def _stable_finding_id(group_keys: Iterable[str]) -> str:
@@ -660,6 +666,9 @@ def detect(
         for j in range(i + 1, len(classes)):
             if classes[i].language != classes[j].language:
                 continue
+            # in a large family a pair already connected adds no copy, only quadratic report lines
+            if uf.find(i) == uf.find(j) and uf.size(i) > _LARGE_GROUP:
+                continue
             left, right = classes[i], classes[j]
             shared_history = bool(prior_groups and prior_groups[i] & prior_groups[j])
             # every drift kind needs a shared term, so trees naming nothing in common are skipped
@@ -750,6 +759,7 @@ def detect(
             headlines: dict[str, str] = {}
             witnesses: set[str] = set()
             comparisons: dict[tuple[str, str], tuple[list[_NormItem], list[_NormItem]]] = {}
+            term_index = _term_index(comp_items)
             for (i, j), (kind, detail, witness) in sorted(edge_diffs.items()):
                 if not (i in comp_set and j in comp_set):
                     continue
@@ -786,7 +796,8 @@ def detect(
                         (_show(first, names, num_formats), _show(second, names, num_formats)),
                         ([], []),
                     )
-                    for side, pair, found in zip(sides, (near, far), _copies_on_each_side(comp_items, first, second)):
+                    both = _copies_on_each_side(comp_items, term_index, first, second)
+                    for side, pair, found in zip(sides, (near, far), both):
                         side.extend((*pair, *found))
                 else:
                     ends = sorted(
