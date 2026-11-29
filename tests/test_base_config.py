@@ -40,8 +40,8 @@ def test_patch_cannot_relax_the_config(patched, settings, capsys):
     code, report = check(patched)
     assert code == 1
     assert [f["rule"] for f in report["findings"]] == ["RD003"]
-    assert any("ruledrift.toml changed since HEAD" in note for note in report.get("analysis_notes", []))
-    assert "ruledrift.toml changed since HEAD" in capsys.readouterr().err
+    assert any("ruledrift.toml differs from HEAD" in note for note in report.get("analysis_notes", []))
+    assert "ruledrift.toml differs from HEAD" in capsys.readouterr().err
 
 
 def test_patch_cannot_ignore_its_own_finding(patched):
@@ -57,7 +57,7 @@ def test_config_from_the_base_still_applies(patched):
     git(patched, "commit", "-q", "-m", "relax")
     code, report = check(patched)
     assert code == 0
-    assert not any("changed since" in note for note in report.get("analysis_notes", []))
+    assert not any("differs from" in note for note in report.get("analysis_notes", []))
 
 
 def test_explicit_config_is_used_as_given(patched, tmp_path):

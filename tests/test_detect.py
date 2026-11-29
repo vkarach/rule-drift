@@ -245,6 +245,19 @@ def test_disjoint_string_equality_cases_are_not_rd002_drift():
     assert detect([_frag("git.js", 4, "isGit", git_case, lang="javascript"), _frag("tag.js", 4, "isTag", tag_case, lang="javascript")]) == []
 
 
+def test_changed_string_value_in_a_copied_rule_is_drift():
+    from ruledrift import adapters
+    from ruledrift.parsing import parse
+
+    src = (
+        b'function checkout(o) { return o.items >= 3 && o.coupon === "SAVE10" && o.region === "US"; }\n'
+        b'function promo(o) { return o.region === "US" && o.coupon === "SAVE20" && o.items >= 3; }\n'
+    )
+    findings = detect(adapters.extract("javascript", "promo.js", parse("javascript", src), src))
+    assert [f.rule for f in findings] == ["RD002"]
+    assert "SAVE10" in findings[0].difference[0] and "SAVE20" in findings[0].difference[0]
+
+
 def test_hints_disambiguate_identical_symbol_names_and_complex_missing_terms():
     f1 = _frag("adapters/javascript.py", 102, "_guard", READY_NOT_HOLD)
     f2 = _frag("adapters/python.py", 105, "_guard", READY_NOT_HOLD)

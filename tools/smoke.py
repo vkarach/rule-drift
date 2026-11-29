@@ -94,6 +94,27 @@ def examples() -> list[tuple[str, list[str], int, str]]:
         check("patch_b", 1, "reproducible: report.json sha256", "--verify-repro"),
         ("compare patch_a patch_b", ["compare", str(EX / "patch_a"), str(EX / "patch_b")], 0,
          "patch_a is easier to change"),
+        # one example per supported code form
+        check("guard_copies", 1, "Same condition copied in 3 places"),
+        check("de_morgan", 1, "Same condition copied in 3 places"),
+        check("boundary_drift", 1, "comparison differs: age > 18"),
+        check("boundary_drift_js", 1, "comparison differs: age > 18"),
+        check("guard_drift_js", 1, "missing term: inStock"),
+        check("comprehension_copies", 1, "(filter)"),
+        check("action_branches", 1, "missing term: !cancelled"),
+        check("dict_fields", 1, 'field "delete"'),
+        check("ternary_copies", 1, "(conditional choice)"),
+        check("null_checks", 1, "is not None"),
+        check("class_methods", 1, "RD001"),
+        check("multi_file_drift", 1, "missing term: kyc_verified"),
+        check("mixed_languages", 1, "Same condition copied in 2 places"),
+        check("range_comparisons", 1, "comparison differs: age < 12"),
+        check("range_comparisons_js", 1, "comparison differs: age < 12"),
+        check("opposite_conditions", 1, "comparison differs: status != 'paid'"),
+        check("switch_copies_js", 0, "PASSED"),  # limitation: switch guard vs flat copy
+    ] + [
+        check(f"clean/{folder.name}", 0, "PASSED")
+        for folder in sorted((EX / "clean").iterdir()) if folder.is_dir()
     ]
 
 

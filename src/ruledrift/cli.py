@@ -40,15 +40,15 @@ def main(argv: list[str] | None = None) -> int:
             return _compare(args)
         if not args.path.exists():
             raise FileNotFoundError(f"path does not exist: {args.path}")
-        cfg = config_mod.load(args.path, args.config)
         config_note = None
         if args.base and args.config is None:
-            cfg, config_note = _base_config(args.path, args.base, cfg)
+            cfg, config_note = _base_config(args.path, args.base)
+        else:
+            cfg = config_mod.load(args.path, args.config)
         cache = None if args.no_cache or args.verify_repro else Cache(project_dir(args.path), cfg)
         report = pipeline.run(args.path, cfg, args.base, cache, on_unreadable=_cannot_read)
         if config_note:
             report.analysis_notes = sorted({*report.analysis_notes, config_note})
-            print(f"ruledrift: warning: {config_note}", file=sys.stderr)
         if args.experiment:  # runs project code, so only on request
             report.experiment = run_experiment(args.path, report.findings)
         if cache:
@@ -93,18 +93,6 @@ def _compare(args: argparse.Namespace) -> int:
     return 2 if any(r.incomplete for r in reports) else 0
 
 
-def _base_config(path: Path, base: str, current: config_mod.Config) -> tuple[config_mod.Config, str | None]:
-    """With --base the patch is judged by the settings it started from, so it cannot relax them."""
-    folder = project_dir(path)
-    commit = changes.resolve(folder, base)
-    name = config_mod.CONFIG_NAME
-    files = changes.files_at(folder, commit, lambda paths: [p for p in paths if p == name])
-    settings = config_mod.parse(f"{name} at {base}", files[0][1].decode("utf-8")) if files else config_mod.Config()
-    if settings == current:
-        return settings, None
-    return settings, f"{name} changed since {base}; the settings from {base} were used, the change applies after merge"
-
-
 def _write_utf8(*streams) -> None:
     for stream in streams:
         if hasattr(stream, "reconfigure"):  # replaced streams may be plain text buffers
@@ -113,6 +101,23 @@ def _write_utf8(*streams) -> None:
 
 def _cannot_read(path: str, exc: OSError) -> None:
     print(f"ruledrift: error: cannot read {path}: {exc.strerror}", file=sys.stderr)
+
+
+def _base_config(path: Path, base: str) -> tuple[config_mod.Config, str | None]:
+    """Settings as they were in the base revision: a patch must not be able to relax its own gate.
+
+    The note also goes into the report, so an agent reading stdout or report.json sees it.
+    """
+    folder = project_dir(path)
+    name = config_mod.CONFIG_NAME
+    found = changes.files_at(folder, changes.resolve(folder, base), lambda paths: [p for p in paths if p == name])
+    text = found[0][1].decode("utf-8") if found else None
+    current = folder / name
+    note = None
+    if current.is_file() and current.read_text(encoding="utf-8") != (text or ""):
+        note = f"{name} differs from {base}; the {base} version is used"
+        print(f"ruledrift: note: {note}", file=sys.stderr)
+    return (config_mod.parse(text, f"{base}:{name}") if text is not None else config_mod.Config()), note
 
 
 def _save(cache: Cache) -> None:

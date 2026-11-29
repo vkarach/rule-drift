@@ -55,10 +55,14 @@ def test_critical_shows_in_the_console(tmp_path, capsys):
     assert "critical: a.py:2: 12 negations in a row" in output
 
 
-def test_utf16_file_is_not_a_silent_pass(tmp_path):
-    code, report = check(tmp_path, {"a.py": COPY.encode("utf-16")})
+@pytest.mark.parametrize("encoding", ["utf-16", "utf-32-be"])
+def test_wide_encoded_file_is_not_a_silent_pass(tmp_path, encoding):
+    text = COPY.encode(encoding)
+    if encoding == "utf-32-be":
+        text = b"\x00\x00\xfe\xff" + text
+    code, report = check(tmp_path, {"a.py": text})
     assert code == 2
-    assert "UTF-16 or UTF-32" in report["critical"][0]
+    assert report["unreadable"] == ["a.py"]
 
 
 # --- drift that used to be missed ---
@@ -67,12 +71,19 @@ def test_negated_term_is_drift(tmp_path):
     code, report = check(tmp_path, {"a.py": pair("    return o.paid and not o.hold and o.label",
                                                  "    return o.paid and o.hold and o.label")})
     assert (code, rules(report)) == (1, ["RD002"])
-    assert any("negated term: hold" in d for d in report["findings"][0]["difference"])
+    assert any("hold" in d and "differs" in d for d in report["findings"][0]["difference"])
 
 
 def test_negated_term_needs_two_shared_terms(tmp_path):
     code, _ = check(tmp_path, {"a.py": pair("    return o.paid and not o.hold", "    return o.paid and o.hold")})
     assert code == 0
+
+
+@pytest.mark.parametrize("first, second", [("'SAVE10'", "'SAVE20'"), ("'item1'", "'item2'")])
+def test_changed_digits_are_drift(tmp_path, first, second):
+    code, report = check(tmp_path, {"a.py": pair(f"    return o.code == {first} and o.ok and o.x",
+                                                 f"    return o.code == {second} and o.ok and o.x")})
+    assert (code, rules(report)) == (1, ["RD002"])
 
 
 def test_string_typo_is_drift(tmp_path):
@@ -83,8 +94,8 @@ def test_string_typo_is_drift(tmp_path):
 
 @pytest.mark.parametrize("first, second", [
     ("'card'", "'bank'"),        # different cases
-    ("'item1'", "'item2'"),      # numbered cases
     ("'admin'", "'guest'"),
+    ("'pending'", "'sending'"),  # words one letter apart
 ])
 def test_different_string_cases_are_not_drift(tmp_path, first, second):
     code, _ = check(tmp_path, {"a.py": pair(f"    return o.kind == {first} and o.ok and o.x",
@@ -214,7 +225,8 @@ def test_many_unrelated_rules_are_fast(tmp_path):
     ("shipped", "skipped", False),
     ("shipping", "skipping", False),
     ("card", "cart", False),         # too short to tell
-    ("item1", "item2", False),       # numbered cases
+    ("item1", "item2", True),        # only the digits changed
+    ("SAVE10", "SAVE20", True),
 ])
 def test_typo_or_another_word(first, second, typo):
     from ruledrift.detect import _likely_typo

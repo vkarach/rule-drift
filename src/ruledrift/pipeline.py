@@ -1,3 +1,4 @@
+import errno
 import hashlib
 from collections import Counter, defaultdict
 from dataclasses import replace
@@ -43,6 +44,9 @@ def run(
         except OSError as exc:
             cannot_read(rel, exc)
             continue
+        if source.startswith(_WIDE_BOMS):  # parsed as bytes it yields nothing and would pass
+            cannot_read(rel, OSError(errno.EILSEQ, "file is UTF-16 or UTF-32, save it as UTF-8"))
+            continue
         files_read += 1
         content = hashlib.sha256(source)
         digest.update(rel.encode() + b"\0" + content.digest())
@@ -82,8 +86,6 @@ def run(
 
 
 def _extract(language: str, file: str, source: bytes) -> tuple[list[Fragment], bool, list[str]]:
-    if source.startswith(_WIDE_BOMS):  # parsed as UTF-8 it yields nothing and would look like a pass
-        return [], True, [f"{CRITICAL}{file}: UTF-16 or UTF-32 encoded, the file was not analysed"]
     tree = parse(language, source)
     notes: list[str] = []
     try:

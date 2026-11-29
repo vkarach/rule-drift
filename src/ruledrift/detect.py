@@ -64,6 +64,7 @@ class _EquivClass:
     hex_formats: Mapping[int, str]
     terms: frozenset[tuple]
     sem_fp: SemanticFingerprint | None
+    operands: frozenset[tuple]
     members: tuple[_NormItem, ...]
 
 
@@ -118,6 +119,23 @@ def _conjunctive_terms(tree: tuple) -> frozenset[tuple]:
     if tree and tree[0] == "and":
         return frozenset(tree[1:])
     return frozenset((tree,))
+
+
+def _names_in(node: tuple) -> frozenset:
+    if node[0] == "var":
+        return frozenset()
+    # a mirrored comparison changes its operator, so the operator is not part of the name
+    found = {part for part in node[2 if node[0] == "cmp" else 1:] if not isinstance(part, tuple)}
+    return frozenset(found).union(*(_names_in(part) for part in node[1:] if isinstance(part, tuple)))
+
+
+def _operand_keys(tree: tuple) -> frozenset[tuple]:
+    # every drift kind needs a shared operand, whatever the variables are called
+    if tree[0] in ("and", "or", "not"):
+        return frozenset().union(*(_operand_keys(child) for child in tree[1:]))
+    sides = tree[2:] if tree[0] in ("cmp", "null_test") else (tree,)
+    operands = [side for side in sides if side[0] != "lit"] or [tree]
+    return frozenset((side[0], _names_in(side)) for side in operands)
 
 
 def _show(
@@ -307,10 +325,9 @@ def _check_aligned_pair_drift(
         e1 = next(iter(only1))
         e2 = next(iter(only2))
         if e1[0] == "cmp" and e2[0] == "cmp" and e1[2] == e2[2]:
-            # Mutually exclusive string cases (`type == "git"` vs `type == "tag"`, also with `!=`)
-            # and disjoint non-adjacent numeric equality cases (`ch != 0x3a` vs `ch != 0x22`)
-            # are separate dispatch/parser cases, not one rule that drifted. A near-identical
-            # string in copies that share the rest of the rule is a typo, not another case.
+            # Different strings are separate dispatch cases (`type == "git"` vs `type == "tag"`, also
+            # with `!=`), and disjoint non-adjacent numbers are separate parser cases. In copies that
+            # share the rest of the rule, a near value (a typo, or only its digits changed) is drift.
             disjoint_str_eq = (
                 e1[1] == e2[1]
                 and e1[1] in ("==", "!=")
@@ -346,14 +363,6 @@ def _check_aligned_pair_drift(
                         witness = sem.compact_witness
                 return ("comparison", (first, second), witness)
 
-        # One copy tests a term, the other its negation: `not o.hold` became `o.hold`.
-        if len(shared) >= min_shared_terms and (e1 == ("not", e2) or e2 == ("not", e1)):
-            plain = e2 if e1 == ("not", e2) else e1
-            sem = semantic_compare(a1, a2, names=names, num_formats=num_formats)
-            shown = _show(plain, names, num_formats)
-            return ("negated", f"negated term: {shown} in one copy, not {shown} in the other",
-                    sem.compact_witness if sem is not None else None)
-
         if _null_comparison_target(e1) is not None or _null_comparison_target(e2) is not None:
             target = _enum_comparison_target(e1)
             if target is not None and target == _enum_comparison_target(e2):
@@ -361,6 +370,19 @@ def _check_aligned_pair_drift(
                 difference = semantic_compare(first, second, names=names, num_formats=num_formats)
                 if difference is not None and not difference.equivalent:
                     return ("comparison", (first, second), difference.compact_witness)
+
+    # Two shared terms prove a copy, with fewer an opposite term is an ordinary other branch
+    if len(shared) >= min_shared_terms and len(only1) == 1 and len(only2) == 1:
+        first, second = sorted((next(iter(only1)), next(iter(only2))), key=render_tree)
+        if ("not", first) == second or ("not", second) == first:
+            difference = semantic_compare(first, second, names=names, num_formats=num_formats)
+            return ("comparison", (first, second), None if difference is None else difference.compact_witness)
+
+    # Same argument for a swapped connective: `a or b` is routinely the separate opposite of `a and b`
+    if {a1[0], a2[0]} == {"and", "or"} and len(t := frozenset(a1[1:])) > min_shared_terms and t == frozenset(a2[1:]):
+        difference = semantic_compare(a1, a2, names=names, num_formats=num_formats)
+        if difference is not None and not difference.equivalent:
+            return ("semantic", "same terms, but 'and' in one copy and 'or' in the other", difference.compact_witness)
 
     # Semantic Prover Drift on aligned trees
     fp1 = semantic_fingerprint(a1)
@@ -378,9 +400,10 @@ def _check_aligned_pair_drift(
             or fp1.rel_pairs
             or fp2.rel_pairs
         )
-        if _disjoint_strings(fp1, fp2) or _disjoint_eq_numbers(a1, a2) or _disjoint_num_ranges(fp1, fp2):
-            return None
-        if (shared_ess >= 3 and sym_diff_ess <= 1) or (shared_ess >= 2 and sym_diff_ess == 0 and has_theory):
+        close = (shared_ess >= 3 and sym_diff_ess <= 1) or (shared_ess >= 2 and sym_diff_ess == 0 and has_theory)
+        if close and not (
+            _disjoint_strings(fp1, fp2) or _disjoint_eq_numbers(a1, a2) or _disjoint_num_ranges(fp1, fp2)
+        ):
             diff = semantic_compare(a1, a2, names=names, num_formats=num_formats)
             # Copies of one rule overlap both ways. Branches such as `if tag == "add": reject` and
             # `if tag == "sub": reject` overlap only when negated: they never reject the same input.
@@ -398,49 +421,17 @@ def _check_aligned_pair_drift(
 
 
 _COMPARISON_METHODS = frozenset({"__eq__", "__ne__", "__lt__", "__le__", "__gt__", "__ge__"})
-_CONNECTIVES = frozenset({"and", "or", "not"})
-_OPERATOR_SLOT = frozenset({"cmp", "predicate"})  # node[1] is an operator such as ">"
-
-
-def _anchor_keys(tree: tuple) -> frozenset | None:
-    """Fields, calls and literal values a tree mentions, or None when some atom has none of them.
-
-    Placeholders are left out, so variable alignment never changes the keys. A tree with an
-    unanchored atom (a bare local such as `$1`) is compared with every other tree.
-    """
-    keys: set = set()
-    pending = [tree]
-    while pending:
-        node = pending.pop()
-        if isinstance(node, tuple) and node and node[0] in _CONNECTIVES:
-            pending.extend(node[1:])
-            continue
-        if not isinstance(node, tuple) or not has_domain_anchor(node):
-            return None
-        # an atom is keyed by its names; literals count only for an atom without any name
-        names, literals = set(), set()
-        inner = [node]
-        while inner:
-            part = inner.pop()
-            if part[:1] == ("lit",):
-                literals.add(repr(part))
-                continue
-            start = 2 if part and part[0] in _OPERATOR_SLOT else 1
-            for element in part[start:]:
-                if isinstance(element, tuple):
-                    inner.append(element)
-                elif not (isinstance(element, str) and element.startswith("$")):
-                    names.add(repr(element))
-        keys |= names or literals
-    return frozenset(keys)
 
 
 def _likely_typo(first: str, second: str) -> bool:
-    """`"pending"` vs `"pendng"`: long strings that differ in a letter or two, not only in digits."""
-    if min(len(first), len(second)) < 5:
-        return False
+    """A copied value that changed: `"SAVE10"` vs `"SAVE20"` (only digits) or `"pending"` vs `"pendng"` (a slip).
+
+    Different words (`"card"` vs `"bank"`, `"pending"` vs `"sending"`) are separate cases.
+    """
     letters = [re.sub(r"\d", "", text) for text in (first, second)]
-    if letters[0] == letters[1]:  # "item1" vs "item2" are numbered cases
+    if letters[0] == letters[1] and letters[0]:
+        return True
+    if min(len(first), len(second)) < 5:
         return False
     allowed = 1  # two slips in one word are rare; `shipping` vs `skipping` are two words
     return _edit_distance(first.lower(), second.lower(), allowed) <= allowed
@@ -489,6 +480,8 @@ def _pair_drift(
     max_extra_terms: int = 1,
 ) -> tuple[str, str | tuple, str | None, tuple, tuple, dict[str, str], dict[int, str]] | None:
     """Return `(kind, detail, witness, aligned_t1, aligned_t2, names, num_formats)` if drifted."""
+    if c1.operands.isdisjoint(c2.operands):
+        return None
     marks = shared_attribute_marks(c1.tree, c2.tree)
     num_formats = {**c2.hex_formats, **c1.hex_formats}
     for a1, a2, rename1, rename2 in _iter_var_alignments(c1.tree, c2.tree):
@@ -533,6 +526,17 @@ def _stable_finding_id(group_keys: Iterable[str]) -> str:
     return hashlib.sha256(payload).hexdigest()[:12]
 
 
+def _built_on_each_other(left: _EquivClass, right: _EquivClass) -> bool:
+    def covers(outer: Fragment, inner: Fragment) -> bool:
+        return outer.loc.start_line <= inner.loc.start_line and inner.loc.end_line <= outer.loc.end_line
+
+    return any(
+        a.symbol and (a.loc.file, a.symbol) == (b.loc.file, b.symbol) and (covers(a, b) or covers(b, a))
+        for a in (m.fragment for m in left.members)
+        for b in (m.fragment for m in right.members)
+    )
+
+
 def detect(
     fragments: Sequence[Fragment],
     min_terms: int = 2,
@@ -545,13 +549,20 @@ def detect(
     """Group duplicates (RD001) and find drift (RD002). Stage 1 (A2), stage 2 (A3, A4), stage 3 (A5, A6)."""
     # 1. Normalize and filter by min_terms (applied last per Plan L141) and domain anchor (A7)
     eligible: list[_NormItem] = []
+    # A one-term early exit is too weak to be a rule on its own, but it can be a copy of a
+    # copied rule that lost a term (`if (!o.ready) return false;` next to two full copies).
+    partial: set[Fragment] = set()
     for frag in fragments:
         if frag.symbol in _COMPARISON_METHODS:
             continue  # `__lt__` and `__le__` compare the same fields with different operators by design
         try:
             norm_tree, names = normalize_with_names(frag)
-            if not norm_tree or count_terms(norm_tree) < min_terms:
+            if not norm_tree:
                 continue
+            if count_terms(norm_tree) < min_terms:
+                if frag.form != "reject" or count_terms(norm_tree) != min_terms - 1:
+                    continue
+                partial.add(frag)
             if not has_domain_anchor(norm_tree):
                 continue
             canonical = render_tree(norm_tree)
@@ -602,6 +613,7 @@ def detect(
                 hex_formats=_extract_hex_formats([m.fragment for m in members]),
                 terms=_conjunctive_terms(rep.norm_tree),
                 sem_fp=rep.sem_fp,
+                operands=_operand_keys(rep.norm_tree),
                 members=members,
             )
         )
@@ -612,7 +624,8 @@ def detect(
     ] if previous else []
     decisions = [{m.fragment.decision for m in c.members} for c in classes]
     homes = [{(m.fragment.loc.file, m.fragment.symbol) for m in c.members} for c in classes]
-    anchors = [_anchor_keys(c.tree) for c in classes]
+    weak = [all(m.fragment in partial for m in c.members) for c in classes]
+    attached: set[int] = set()
     uf = _UnionFind(len(classes))
     edge_diffs: dict[tuple[int, int], tuple[str, str | tuple, str | None]] = {}
     edge_pairs: dict[tuple[int, int], tuple[tuple, tuple, dict[str, str], dict[int, str]]] = {}
@@ -622,17 +635,25 @@ def detect(
                 continue
             left, right = classes[i], classes[j]
             shared_history = bool(prior_groups and prior_groups[i] & prior_groups[j])
-            # Every drift kind needs a shared term or atom, and each of those names a field,
-            # call or literal; trees with nothing in common cannot be drifted copies.
-            unrelated = anchors[i] is not None and anchors[j] is not None and anchors[i].isdisjoint(anchors[j])
-            if unrelated and not shared_history:
-                continue
             # Different branches of one function are not copies of one rule: they share the
             # enclosing if, and the author sees them side by side.
             if not shared_history and len(homes[i] | homes[j]) == 1 and next(iter(homes[i]))[1]:
                 continue
+            if not shared_history and _built_on_each_other(left, right):
+                continue
+            if weak[i] or weak[j]:
+                rule = j if weak[i] else i
+                part = i if weak[i] else j
+                # only next to a rule already copied into other functions, and only once
+                if weak[rule] or part in attached or len(homes[rule]) < 2 or homes[rule] & homes[part]:
+                    continue
+                drift = _pair_drift(left, right, min_shared_terms=1)
+                if drift is None or drift[0] != "extra_term":
+                    continue
+                attached.add(part)
             # Distinct observed actions alone give no evidence of a shared operation.
-            drift = _pair_drift(left, right)
+            else:
+                drift = _pair_drift(left, right)
             if drift and not shared_history and decisions[i].isdisjoint(decisions[j]) and all(
                 d.startswith("call ") for d in decisions[i] | decisions[j]
             ):
@@ -660,6 +681,8 @@ def detect(
     # 4. Build Findings
     findings: list[Finding] = []
     for comp_indices in components.values():
+        if all(weak[idx] for idx in comp_indices):
+            continue
         comp_items: list[_NormItem] = []
         group_keys: list[str] = []
         for idx in comp_indices:

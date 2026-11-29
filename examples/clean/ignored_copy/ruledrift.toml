@@ -1,0 +1,2 @@
+# The legacy copy is accepted until the old API is removed.
+ignore = ["b641e1a8ff14"]

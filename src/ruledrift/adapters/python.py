@@ -98,6 +98,14 @@ def extract(file: str, tree: Tree, source: bytes, notes: list[str] | None = None
                     sibling = sibling.prev_named_sibling
                 context = [*context, *reversed(preceding)]
         for expressions, form, decision in predicates:
+            negated = _unwrap(expressions[0]) if len(expressions) == 1 else None
+            if (node.type == "if_statement" and negated is not None and negated.type == "not_operator"
+                    and decision not in {"else action", "conditional choice"}):
+                # `ok = a and b` then `if not ok: return`: the guard rejects exactly when `a and b` fails.
+                name = negated.child_by_field_name("argument")
+                definition = _adjacent_definition(node, name, source) if name is not None and name.type == "identifier" else None
+                if definition is not None and _accept_condition(definition):
+                    expressions, form = [definition], ("accept" if form == "reject" else "reject")
             if node.type == "if_statement" and len(expressions) == 1 and expressions[0].type == "identifier":
                 definition = _adjacent_definition(node, expressions[0], source)
                 if definition is not None and _accept_condition(definition):

@@ -189,6 +189,24 @@ A snippet for `AGENTS.md` and a pre-commit hook: [docs/agent-integration.md](doc
 | `examples/patch_b`, `examples/patch_b_js` | ✗ BLOCKED, RD001: the rule is copied 3 times |
 | `examples/drift`, `examples/drift_js` | ✗ BLOCKED, RD002: `label` reached two copies of three |
 | `examples/registration` | ✗ BLOCKED, RD001: one registration check for web and mobile |
+| `examples/guard_copies` | ✗ BLOCKED, RD001: guard clauses, a raise guard and a boolean return are one rule |
+| `examples/de_morgan` | ✗ BLOCKED, RD001: the same rule in De Morgan form, reordered, renamed |
+| `examples/boundary_drift`, `examples/boundary_drift_js` | ✗ BLOCKED, RD002: one copy has `> 18` instead of `>= 18` |
+| `examples/guard_drift_js` | ✗ BLOCKED, RD002: JavaScript guards and a throw guard; one copy misses `inStock` |
+| `examples/comprehension_copies` | ✗ BLOCKED, RD001: a filter repeated in list, generator and set comprehensions |
+| `examples/action_branches` | ✗ BLOCKED, RD002: the same branch before one action; one copy misses `cancelled` |
+| `examples/dict_fields` | ✗ BLOCKED, RD001: a rule repeated in returned permission dictionaries |
+| `examples/ternary_copies` | ✗ BLOCKED, RD001: a rule repeated in conditional expressions |
+| `examples/null_checks` | ✗ BLOCKED, RD001: `is not None` in one copy, a guard in the other |
+| `examples/class_methods` | ✗ BLOCKED, RD001: two classes keep their own copy as a method |
+| `examples/multi_file_drift` | ✗ BLOCKED, RD002: three files, `kyc_verified` never reached the batch |
+| `examples/mixed_languages` | ✗ BLOCKED, RD001: Python copies are found; the JavaScript copy is not compared with them |
+| `examples/range_comparisons`, `examples/range_comparisons_js` | ✗ BLOCKED, RD002: rules differ only in one threshold (`age < 12` / `age >= 65`) |
+| `examples/opposite_conditions` | ✗ BLOCKED, RD002: a condition and its opposite repeat the shared terms |
+| `examples/switch_copies_js` | ✓ PASSED, limitation: a guard inside a `switch` case is not matched with a flat copy |
+| `examples/clean/*` | ✓ PASSED: correct code that looks like a copy (shared helpers, branches of one function, distinct actions, disjoint string cases, short or generic checks, excluded tests, an ignored finding) |
+
+`tests/test_examples.py` checks every folder; a new folder under `examples/clean` is picked up automatically.
 
 ## Check everything at once
 
@@ -198,7 +216,7 @@ uv run python tools/smoke.py
 
 Runs every example and odd inputs — empty folder, syntax error, a file not in UTF-8, an unreadable
 file, a bad config, git with `--base` — and compares exit codes and output with the expected ones.
-The odd inputs are created in a temporary folder. Exit 0 means all 26 cases behave as expected.
+The odd inputs are created in a temporary folder. Exit 0 means all 58 cases behave as expected.
 
 ```
 uv run python tools/corpus.py [--seed N] [--keep DIR]
@@ -242,8 +260,9 @@ or negated term, a moved threshold or a typo must give RD002. `tests/test_corpus
 - In JavaScript, a copy that destructures its fields (`({ paid }) => ...`) is not matched with a copy
   that reads them as `order.paid`.
 - Drift between copies covers a missing or extra term, a differing comparison, a negated term
-  (`not o.hold` vs `o.hold`) and a near-identical string (`"pending"` vs `"pendng"`). Different
-  strings (`"card"` vs `"bank"`, `"item1"` vs `"item2"`) are separate cases, not drift.
+  (`not o.hold` vs `o.hold`), a swapped connective (`and` vs `or` over the same terms) and a changed
+  string: a slip (`"pending"` vs `"pendng"`) or other digits (`"SAVE10"` vs `"SAVE20"`). Different
+  words (`"card"` vs `"bank"`, `"pending"` vs `"sending"`) are separate cases, not drift.
 - Copies are compared within one language. With `--base`, an unambiguous file, symbol
   and use of a condition can identify former copies even after lines move. A modeled
   difference with a counterexample supplies additional evidence for RD002.

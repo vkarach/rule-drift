@@ -105,8 +105,8 @@ def test_local_aliases_are_renamed_but_call_names_are_preserved():
     [fragment] = extract(source)
 
     assert fragment.symbol == "approval"
-    assert fragment.tree == ("and", "$0", ("call", "isApproved", "$1"))
-    assert fragment.bindings == (("$0", "paid"), ("$1", "order"))
+    assert fragment.tree == ("and", ("attr", "$0", "paid"), ("call", "isApproved", "$0"))  # const alias folded
+    assert fragment.bindings == (("$0", "order"),)
 
 
 def test_numeric_operator_and_literal_drift_reaches_detector():
