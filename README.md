@@ -178,6 +178,20 @@ agent writes code -> ruledrift check . --base HEAD --format agent
 Hints are templates filled from the finding, so the loop stays reproducible.
 A snippet for `AGENTS.md` and a pre-commit hook: [docs/agent-integration.md](docs/agent-integration.md).
 
+### `ruledrift mcp`: a tool inside your AI agent
+
+```
+claude mcp add ruledrift -- ruledrift mcp        # Claude Code
+codex mcp add ruledrift -- ruledrift mcp         # Codex
+gemini mcp add ruledrift ruledrift mcp           # Gemini CLI
+```
+
+Cursor and others: an MCP server with command `ruledrift` and argument `mcp` (stdio).
+The agent gets two tools: `check(path, base?)` returns the verdict and every problem as data
+(copies with their code, what differs, how to fix), `explain(path, id)` one problem in detail.
+It fixes with its own access to the project and calls `check` again until PASSED; `ruledrift check`
+in CI still has the last word.
+
 ### `ruledrift fix`: let a model fix it
 
 ```

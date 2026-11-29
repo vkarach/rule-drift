@@ -57,10 +57,11 @@ def main(argv: list[str] | None = None) -> int:
     fix.add_argument("--undo", action="store_true", help="put back the files the last kept fix changed")
     fix.add_argument("--all", action="store_true",
                      help="fix every problem in the project, not only those your changes since HEAD brought in")
+    sub.add_parser("mcp", help="run as an MCP server for AI agents (stdio)")
     config = sub.add_parser("config", help="choose who fixes: a menu, `config NAME`, or `config edit`")
     config.add_argument("action", nargs="*", help="a provider name to switch to, or `edit`")
     words = sys.argv[1:] if argv is None else argv
-    commands = {"check", "compare", "fix", "config"}
+    commands = {"check", "compare", "fix", "config", "mcp"}
     if len(words) >= 2 and words[0] in commands and words[1] in commands and not Path(words[1]).exists():
         path = " ".join(words[2:]) or "."
         sys.stderr.write(f"ruledrift: one command at a time:\n  ruledrift check {path}   see the problems\n"
@@ -76,6 +77,9 @@ def main(argv: list[str] | None = None) -> int:
             return _compare(args)
         if args.command == "fix":
             return _fix(args)
+        if args.command == "mcp":
+            from . import mcp_server
+            return mcp_server.serve()
         if args.command == "config":
             try:
                 from .fix import setup
