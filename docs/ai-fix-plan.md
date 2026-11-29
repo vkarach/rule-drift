@@ -31,10 +31,16 @@ ruledrift fix <path> [--model ...] [--max-tries 3]
 
 ## Model
 
-- default: an OpenAI-compatible endpoint (PERUN models we already measured, e.g. gpt-oss-120b);
+The task is narrow: the report already says which copies, where, what differs and how to fix it.
+The model only turns that into a small edit, so it does not need to be strong.
+
+- default: a small local code model through Ollama (e.g. qwen2.5-coder 1.5B/3B; fits a 4 GB GPU
+  or runs on CPU), offline, nothing leaves the machine
+- optional: any OpenAI-compatible endpoint (PERUN models we already measured) through one setting;
   key from the environment, never in the repo or the report
-- local option: Ollama (e.g. qwen2.5-coder) through the same OpenAI-compatible API, one setting
-- no fine-tuning: the `--format agent` advice plus the copy locations is the whole prompt
+- no fine-tuning: the `--format agent` advice plus the code at every copy location is the whole prompt
+- the simplest cases (one comparison differs, e.g. `> 30` vs `>= 30`) may not need a model at all:
+  align the comparison to the majority of copies
 
 ## Demo
 
@@ -47,4 +53,4 @@ called from portal, api and batch -> tests green -> PASSED.
 2. Patch format from the model: unified diff, or whole files for the touched functions?
 3. Do we run project tests ourselves (which command, from config?) or only `ruledrift check`?
 4. Record every attempt in report.json / a separate fix-log.json for the jury?
-5. Which local model is good enough on our laptops (VRAM)?
+5. Which small local model is good enough (try 1.5B and 3B on patch_b and the examples)?
