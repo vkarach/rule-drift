@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+from difflib import SequenceMatcher
 from dataclasses import dataclass
 from itertools import permutations
 from typing import Iterable, Mapping, Sequence
@@ -307,15 +308,17 @@ def _check_aligned_pair_drift(
         e1 = next(iter(only1))
         e2 = next(iter(only2))
         if e1[0] == "cmp" and e2[0] == "cmp" and e1[2] == e2[2]:
-            # Mutually exclusive string-equality cases (`type == "git"` vs `type == "tag"`)
+            # Mutually exclusive string cases (`type == "git"` vs `type == "tag"`, also with `!=`)
             # and disjoint non-adjacent numeric equality cases (`ch != 0x3a` vs `ch != 0x22`)
-            # are separate dispatch/parser cases, not one rule that drifted.
+            # are separate dispatch/parser cases, not one rule that drifted. A near-identical
+            # string in copies that share the rest of the rule is a typo, not another case.
             disjoint_str_eq = (
-                e1[1] == "=="
-                and e2[1] == "=="
+                e1[1] == e2[1]
+                and e1[1] in ("==", "!=")
                 and e1[3][0:2] == ("lit", "str")
                 and e2[3][0:2] == ("lit", "str")
                 and e1[3] != e2[3]
+                and not (len(shared) >= min_shared_terms and _likely_typo(e1[3][2], e2[3][2]))
             )
             disjoint_num_eq = (
                 e1[1] == e2[1]
@@ -343,6 +346,14 @@ def _check_aligned_pair_drift(
                     if sem is not None and sem.compact_witness is not None:
                         witness = sem.compact_witness
                 return ("comparison", (first, second), witness)
+
+        # One copy tests a term, the other its negation: `not o.hold` became `o.hold`.
+        if len(shared) >= min_shared_terms and (e1 == ("not", e2) or e2 == ("not", e1)):
+            plain = e2 if e1 == ("not", e2) else e1
+            sem = semantic_compare(a1, a2, names=names, num_formats=num_formats)
+            shown = _show(plain, names, num_formats)
+            return ("negated", f"negated term: {shown} in one copy, not {shown} in the other",
+                    sem.compact_witness if sem is not None else None)
 
         if _null_comparison_target(e1) is not None or _null_comparison_target(e2) is not None:
             target = _enum_comparison_target(e1)
@@ -385,6 +396,53 @@ def _check_aligned_pair_drift(
                 return ("semantic", headline, diff.compact_witness)
 
     return None
+
+
+_CONNECTIVES = frozenset({"and", "or", "not"})
+_OPERATOR_SLOT = frozenset({"cmp", "predicate"})  # node[1] is an operator such as ">"
+
+
+def _anchor_keys(tree: tuple) -> frozenset | None:
+    """Fields, calls and literal values a tree mentions, or None when some atom has none of them.
+
+    Placeholders are left out, so variable alignment never changes the keys. A tree with an
+    unanchored atom (a bare local such as `$1`) is compared with every other tree.
+    """
+    keys: set = set()
+    pending = [tree]
+    while pending:
+        node = pending.pop()
+        if isinstance(node, tuple) and node and node[0] in _CONNECTIVES:
+            pending.extend(node[1:])
+            continue
+        if not isinstance(node, tuple) or not has_domain_anchor(node):
+            return None
+        # an atom is keyed by its names; literals count only for an atom without any name
+        names, literals = set(), set()
+        inner = [node]
+        while inner:
+            part = inner.pop()
+            if part[:1] == ("lit",):
+                literals.add(repr(part))
+                continue
+            start = 2 if part and part[0] in _OPERATOR_SLOT else 1
+            for element in part[start:]:
+                if isinstance(element, tuple):
+                    inner.append(element)
+                elif not (isinstance(element, str) and element.startswith("$")):
+                    names.add(repr(element))
+        keys |= names or literals
+    return frozenset(keys)
+
+
+def _likely_typo(first: str, second: str) -> bool:
+    """`"pending"` vs `"pendng"`: long strings that differ in a letter or two, not only in digits."""
+    if min(len(first), len(second)) < 5:
+        return False
+    letters = [re.sub(r"\d", "", text) for text in (first, second)]
+    if letters[0] == letters[1]:  # "item1" vs "item2" are numbered cases
+        return False
+    return SequenceMatcher(None, first, second).ratio() >= 0.85
 
 
 def _pair_drift(
@@ -516,6 +574,7 @@ def detect(
     ] if previous else []
     decisions = [{m.fragment.decision for m in c.members} for c in classes]
     homes = [{(m.fragment.loc.file, m.fragment.symbol) for m in c.members} for c in classes]
+    anchors = [_anchor_keys(c.tree) for c in classes]
     uf = _UnionFind(len(classes))
     edge_diffs: dict[tuple[int, int], tuple[str, str | tuple, str | None]] = {}
     edge_pairs: dict[tuple[int, int], tuple[tuple, tuple, dict[str, str], dict[int, str]]] = {}
@@ -525,6 +584,11 @@ def detect(
                 continue
             left, right = classes[i], classes[j]
             shared_history = bool(prior_groups and prior_groups[i] & prior_groups[j])
+            # Every drift kind needs a shared term or atom, and each of those names a field,
+            # call or literal; trees with nothing in common cannot be drifted copies.
+            unrelated = anchors[i] is not None and anchors[j] is not None and anchors[i].isdisjoint(anchors[j])
+            if unrelated and not shared_history:
+                continue
             # Different branches of one function are not copies of one rule: they share the
             # enclosing if, and the author sees them side by side.
             if not shared_history and len(homes[i] | homes[j]) == 1 and next(iter(homes[i]))[1]:

@@ -442,8 +442,22 @@ def _slice_axis(grid: list[int], dims: list[int], axis: int, coords: list[int]) 
     ]
 
 
+_FINGERPRINTS: dict[str, SemanticFingerprint | None] = {}
+_FINGERPRINT_LIMIT = 50_000
+
+
 def semantic_fingerprint(tree: tuple) -> SemanticFingerprint | None:
-    """Compute a provably canonical semantic fingerprint for `tree`."""
+    """Compute a provably canonical semantic fingerprint for `tree` (memoized, the result is immutable)."""
+    # repr, not the tuple: 1, 1.0 and True are equal keys but different literals
+    key = repr(tree)
+    if key not in _FINGERPRINTS:
+        if len(_FINGERPRINTS) >= _FINGERPRINT_LIMIT:
+            _FINGERPRINTS.clear()
+        _FINGERPRINTS[key] = _semantic_fingerprint(tree)
+    return _FINGERPRINTS[key]
+
+
+def _semantic_fingerprint(tree: tuple) -> SemanticFingerprint | None:
     if not tree:
         return None
     domain = _build_domain((tree,))

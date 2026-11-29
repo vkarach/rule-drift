@@ -7,7 +7,9 @@ LANGUAGES: dict[str, Language] = {
     "python": Language(tree_sitter_python.language()),
     "javascript": Language(tree_sitter_javascript.language()),
 }
-EXTENSIONS: dict[str, str] = {".py": "python", ".js": "javascript", ".mjs": "javascript", ".cjs": "javascript"}
+EXTENSIONS: dict[str, str] = {
+    ".py": "python", ".js": "javascript", ".mjs": "javascript", ".cjs": "javascript", ".jsx": "javascript",
+}
 _CONTEXT_ERRORS = {
     "python": Query(LANGUAGES["python"], "(module (return_statement) @error)"),
     "javascript": Query(

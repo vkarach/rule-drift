@@ -86,7 +86,7 @@ terminal or `NO_COLOR` is set.
 |---|---|---|
 | ✓ PASSED | 0 | no problem at or above the `fail_on` level |
 | ✗ BLOCKED | 1 | a rule was violated, the patch must not be merged |
-| INCOMPLETE CHECK | 2 | some files could not be read; the rest was checked, this is not a pass |
+| INCOMPLETE CHECK | 2 | some files could not be read, or a condition could not be analysed (`critical`); the rest was checked, this is not a pass |
 | ! NOT CHECKED | 2 | the check could not run: wrong path, no Python or JavaScript files, bad config, unknown git revision |
 
 ## Rules
@@ -125,7 +125,7 @@ ruledrift compare <path_a> <path_b> [--verify-repro] [--out <dir>]
 | `--format agent` | compact output for coding agents, see [docs/agent-integration.md](docs/agent-integration.md) |
 | `--experiment` | apply a new requirement from `experiment.toml` to one copy, then to every copy, in a temporary copy of the project, and run the probes: shows which paths one edit misses |
 | `--verify-repro` | run a second time in a fresh process, compare `report.json` byte by byte and print its SHA-256 |
-| `--no-cache` | parse every file again (by default unchanged files are reused) |
+| `--no-cache` | parse every file again (by default unchanged files are reused; cache entries are signed with a per-user key kept outside the project, so a cache file committed to the project is not trusted) |
 | `--out` | folder for the reports, default `ruledrift-out` |
 
 Files written to `--out`:
@@ -166,6 +166,10 @@ fail_on = "MEDIUM"   # lowest risk that blocks the merge
 ignore = []          # finding ids a person accepted as intentional copies
 ```
 
+With `--base`, the settings come from `ruledrift.toml` in the base revision, so a patch cannot relax
+its own gate (raise `fail_on`, exclude its files, ignore its findings). A changed config is reported
+as a warning and applies after merge. An explicit `--config <file>` is used as given.
+
 ## Use with an AI coding agent
 
 ```
@@ -200,7 +204,11 @@ The odd inputs are created in a temporary folder. Exit 0 means all 26 cases beha
 
 1. tree-sitter parses Python and JavaScript; a file with a syntax error is still analysed where possible.
 2. The adapters extract predicates from supported returns, lambdas, arrow functions and guards.
-   In Python they also follow action branches, comprehension filters and returned predicate fields.
+   In Python they also follow action branches, comprehension filters, returned predicate fields,
+   `if`/`elif` guard chains, `assert` and `while`. In JavaScript they also follow `if`/`else` that
+   returns `true`/`false`, conditional (`?:`) returns and action branches.
+   A condition with more than 10 negations in a row (`not not ...`, `!!...`) or nested too deeply
+   is reported as `critical` and skipped; the rest of the project is still checked.
 3. Each condition is normalized: names become placeholders, terms are put in a fixed order,
    negations are pushed down.
 4. Equal conditions form a group (RD001); copies that share most terms but differ are checked
@@ -209,16 +217,20 @@ The odd inputs are created in a temporary folder. Exit 0 means all 26 cases beha
 
 ## Limitations
 
-- Python and JavaScript only.
+- Python and JavaScript only (`.py`, `.js`, `.mjs`, `.cjs`, `.jsx`); TypeScript is not parsed.
 - Python extracts action branches, conditional returns, single-loop comprehension filters,
   explicit predicates in returned dictionaries, and adjacent local predicate assignments.
   Earlier branches, enclosing tests and consecutive exit guards contribute to the path.
   Conditions outside this subset can require additional control-flow or data-flow analysis.
   The `coverage` field counts files read, predicates extracted and predicates eligible for comparison.
   Recognized limitations are listed under `analysis_notes` in JSON and in the console.
-  The JavaScript adapter supports returns, arrow functions and guards.
+  The JavaScript adapter supports returns, arrow functions, guards, `if`/`else` boolean returns,
+  conditional returns and action branches.
 - In JavaScript, a copy that destructures its fields (`({ paid }) => ...`) is not matched with a copy
   that reads them as `order.paid`.
+- Drift between copies covers a missing or extra term, a differing comparison, a negated term
+  (`not o.hold` vs `o.hold`) and a near-identical string (`"pending"` vs `"pendng"`). Different
+  strings (`"card"` vs `"bank"`, `"item1"` vs `"item2"`) are separate cases, not drift.
 - Copies are compared within one language. With `--base`, an unambiguous file, symbol
   and use of a condition can identify former copies even after lines move. A modeled
   difference with a counterexample supplies additional evidence for RD002.

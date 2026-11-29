@@ -37,6 +37,7 @@ def extract(file: str, tree: Tree, source: bytes, notes: list[str] | None = None
         if scope is None:
             continue
         form: Literal["accept", "reject"] = "accept"
+        decision = ""
         context = []
         switch = None
         if node.type == "if_statement":
@@ -48,6 +49,10 @@ def extract(file: str, tree: Tree, source: bytes, notes: list[str] | None = None
                 continue
             group = guard_group(node, source, grouped_guards, _guard)
             if group is None:
+                group = _if_else_choice(node)
+            if group is None and (action := _action_branch(node, source)) is not None:
+                group, decision = ([action[0]], "true"), action[1]
+            if group is None:
                 if notes is not None:
                     notes.append(f"{file}:{node.start_point.row + 1}: JavaScript branch has no standalone guard fragment")
                 continue
@@ -55,6 +60,12 @@ def extract(file: str, tree: Tree, source: bytes, notes: list[str] | None = None
             form = "accept" if outcome == "true" else "reject"
         else:
             expression = node.child_by_field_name("body") if node.type == "arrow_function" else _first_child(node)
+            if expression is not None and _unwrap(expression).type == "ternary_expression":
+                choice = _ternary_choice(_unwrap(expression))
+                if choice is None:
+                    continue
+                expression, form = choice
+                decision = "conditional choice"
             if expression is None or expression.has_error or not _is_condition(_unwrap(expression)):
                 continue
             expressions = [expression]
@@ -104,8 +115,69 @@ def extract(file: str, tree: Tree, source: bytes, notes: list[str] | None = None
             tree=condition,
             bindings=tuple((placeholder, name) for (name, _), placeholder in bindings.items()),
             text=" || ".join(_text(expression, source) for expression in expressions),
+            decision=decision,
         ))
     return fragments
+
+
+def _bool_return(statement: Node | None) -> str | None:
+    """'true' or 'false' for `return true;` or a block holding only that statement."""
+    if statement is not None and statement.type in {"statement_block", "else_clause"}:
+        statements = [child for child in statement.named_children if not child.is_extra]
+        statement = statements[0] if len(statements) == 1 else None
+        if statement is not None and statement.type == "statement_block":
+            return _bool_return(statement)
+    if statement is None or statement.type != "return_statement":
+        return None
+    value = _first_child(statement)
+    value = _unwrap(value) if value is not None else None
+    return value.type if value is not None and value.type in {"true", "false"} else None
+
+
+def _if_else_choice(node: Node) -> tuple[list[Node], str] | None:
+    """`if (c) { return true; } else { return false; }` is the same rule as `return c`."""
+    header = node.child_by_field_name("condition")
+    if header is None or node.has_error:
+        return None
+    yes = _bool_return(node.child_by_field_name("consequence"))
+    no = _bool_return(node.child_by_field_name("alternative"))
+    condition = _first_child(header)
+    if condition is None or yes is None or no is None or yes == no:
+        return None
+    return [condition], yes
+
+
+def _action_branch(node: Node, source: bytes) -> tuple[Node, str] | None:
+    """`if (c) { send(o); }`: the condition decides a call, as Python action branches do."""
+    if node.has_error or node.child_by_field_name("alternative") is not None:
+        return None
+    header = node.child_by_field_name("condition")
+    body = node.child_by_field_name("consequence")
+    condition = _first_child(header) if header is not None else None
+    if condition is None or body is None:
+        return None
+    statements = [c for c in body.named_children if not c.is_extra] if body.type == "statement_block" else [body]
+    if not statements or any(s.type != "expression_statement" for s in statements):
+        return None
+    call = _unwrap(_first_child(statements[0]) or statements[0])
+    if call.type != "call_expression":
+        return None
+    callee = call.child_by_field_name("function")
+    name = callee.child_by_field_name("property") if callee.type == "member_expression" else callee
+    return condition, "call " + _text(name, source)
+
+
+def _ternary_choice(node: Node) -> tuple[Node, Literal["accept", "reject"]] | None:
+    """The test of `c ? a : b`; `c ? false : true` rejects, equal constant branches decide nothing."""
+    test = node.child_by_field_name("condition")
+    yes = node.child_by_field_name("consequence")
+    no = node.child_by_field_name("alternative")
+    if test is None or yes is None or no is None:
+        return None
+    yes, no = _unwrap(yes), _unwrap(no)
+    if yes.type == no.type and yes.type in {"true", "false", "null", "undefined"}:
+        return None
+    return test, "reject" if (yes.type, no.type) == ("false", "true") else "accept"
 
 
 def _negated(node: Node) -> Node | None:
@@ -451,6 +523,10 @@ def _condition_tree(
         callee = node.child_by_field_name("function")
         function = _text(callee, source) if callee.type == "identifier" else chain_base(callee)
         arguments = node.child_by_field_name("arguments")
+        if function == "Boolean" and arguments.type == "arguments":
+            values = [child for child in arguments.named_children if not child.is_extra]
+            if len(values) == 1:  # Boolean(x) tests the same thing as x
+                return term(values[0])
         if arguments.type == "arguments":
             return (optional + "call", function, *(term(child) for child in arguments.named_children if not child.is_extra))
         return (optional + "call", function, term(arguments))

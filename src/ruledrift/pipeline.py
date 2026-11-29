@@ -12,6 +12,8 @@ from .parsing import EXTENSIONS, has_syntax_error, parse
 from .source import OnError, discover, project_dir, select
 from .adapters._syntax import CRITICAL
 
+_WIDE_BOMS = (b"\xff\xfe", b"\xfe\xff", b"\x00\x00\xfe\xff")
+
 
 def run(
     root: Path,
@@ -80,6 +82,8 @@ def run(
 
 
 def _extract(language: str, file: str, source: bytes) -> tuple[list[Fragment], bool, list[str]]:
+    if source.startswith(_WIDE_BOMS):  # parsed as UTF-8 it yields nothing and would look like a pass
+        return [], True, [f"{CRITICAL}{file}: UTF-16 or UTF-32 encoded, the file was not analysed"]
     tree = parse(language, source)
     notes: list[str] = []
     try:

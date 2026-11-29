@@ -15,6 +15,9 @@ _CONDITIONS = {
     "attribute", "boolean_operator", "call", "comparison_operator", "identifier", "not_operator",
 }
 _LITERALS = {"false", "float", "integer", "none", "string", "true"}
+_SITES = frozenset({
+    "return_statement", "if_statement", "elif_clause", "lambda", "if_clause", "assert_statement", "while_statement",
+})
 _COMPARISON_OPERATORS = {"==", "!=", "<", "<=", ">", ">="}
 _SCOPES = frozenset({
     "class_definition", "dictionary_comprehension", "function_definition",
@@ -43,7 +46,7 @@ def extract(file: str, tree: Tree, source: bytes, notes: list[str] | None = None
     for node in _walk(tree.root_node):
         if node.type in {"match_statement", "while_statement"}:
             note(node, f"{node.type.split('_')[0]} control flow")
-        if node.type not in {"return_statement", "if_statement", "elif_clause", "lambda", "if_clause"}:
+        if node.type not in _SITES:
             continue
         if node in grouped_guards or node.has_error:
             continue
@@ -57,6 +60,12 @@ def extract(file: str, tree: Tree, source: bytes, notes: list[str] | None = None
         local_names = _local_names(scope, source, locals_by_scope)
         if node.type in {"if_statement", "elif_clause"}:
             predicates = _branch_predicates(node, source, grouped_guards, note)
+        elif node.type in {"assert_statement", "while_statement"}:
+            # `assert c` and `while c` hold the same rule as `return c`; the loop keeps its label
+            test = node.child_by_field_name("condition") if node.type == "while_statement" else _return_value(node)
+            expressions = _accept_condition(test)
+            label = "loop" if node.type == "while_statement" else ""
+            predicates = [(expressions, "accept", label)] if expressions else []
         elif node.type == "if_clause":
             clauses = node.parent.named_children
             loops = [c for c in clauses if c.type == "for_in_clause"]
@@ -86,9 +95,11 @@ def extract(file: str, tree: Tree, source: bytes, notes: list[str] | None = None
                 while sibling is not None:
                     if not sibling.is_extra:
                         guard = _guard(sibling, source)
-                        if guard is None:
+                        chain = _elif_chain(sibling, source) if guard is None else None
+                        if guard is None and chain is None:
                             break
-                        preceding.append((guard[0], False))
+                        tests = [guard[0]] if guard is not None else chain[0]
+                        preceding.extend((test, False) for test in reversed(tests))
                     sibling = sibling.prev_named_sibling
                 context = [*context, *reversed(preceding)]
         for expressions, form, decision in predicates:
@@ -115,6 +126,21 @@ def extract(file: str, tree: Tree, source: bytes, notes: list[str] | None = None
 
 
 def _branch_predicates(node: Node, source: bytes, grouped_guards: set[Node], note: _Note) -> list[_Predicate]:
+    chain = _elif_chain(node, source)
+    if chain is not None:
+        # `if a: return False / elif b: return False` is one guard group, like two plain ifs
+        expressions, outcome = chain
+        grouped_guards.update(node.children_by_field_name("alternative"))
+        sibling = node.next_named_sibling
+        while sibling is not None:
+            if not sibling.is_extra:
+                guard = _guard(sibling, source)
+                if guard is None or guard[1] != outcome:
+                    break
+                expressions = [*expressions, guard[0]]
+                grouped_guards.add(sibling)
+            sibling = sibling.next_named_sibling
+        return [(expressions, "accept" if outcome == "true" else "reject", "")]
     group = guard_group(node, source, grouped_guards, _guard)
     if group is not None:
         expressions, outcome = group
@@ -266,6 +292,23 @@ def _accept_condition(expression: Node | None) -> tuple[Node, ...]:
 def _guard(node: Node, source: bytes) -> tuple[Node, str | tuple] | None:
     if node.type != "if_statement" or node.has_error or node.child_by_field_name("alternative") is not None:
         return None
+    return _guard_clause(node, source)
+
+
+def _elif_chain(node: Node, source: bytes) -> tuple[list[Node], str | tuple] | None:
+    """Tests of an if/elif chain without else whose every branch is a guard with the same outcome."""
+    if node.type != "if_statement" or node.has_error:
+        return None
+    alternatives = node.children_by_field_name("alternative")
+    if not alternatives or any(alternative.type != "elif_clause" for alternative in alternatives):
+        return None
+    guards = [_guard_clause(clause, source) for clause in (node, *alternatives)]
+    if any(guard is None for guard in guards) or len({guard[1] for guard in guards}) != 1:
+        return None
+    return [guard[0] for guard in guards], guards[0][1]
+
+
+def _guard_clause(node: Node, source: bytes) -> tuple[Node, str | tuple] | None:
     condition = node.child_by_field_name("condition")
     body = node.child_by_field_name("consequence")
     if condition is None or body is None:
@@ -389,6 +432,13 @@ def _condition_tree(
         callee = node.child_by_field_name("function")
         function = _text(callee, source) if callee.type == "identifier" else term(callee)
         arguments = node.child_by_field_name("arguments")
+        values = [child for child in arguments.named_children if not child.is_extra]
+        if function in {"bool", "getattr"} and function not in local_names and arguments.type == "argument_list":
+            if function == "bool" and len(values) == 1 and values[0].type != "keyword_argument":
+                return term(values[0])  # bool(x) tests the same thing as x
+            if function == "getattr" and len(values) == 2 and (name := _string_value(values[1], source)) is not None:
+                if values[1].type == "string" and name.isidentifier():
+                    return ("attr", term(values[0]), name)
         if arguments.type == "argument_list":
             return ("call", function, *(term(child) for child in arguments.named_children if not child.is_extra))
         return ("call", function, term(arguments))
