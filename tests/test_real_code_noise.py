@@ -23,6 +23,51 @@ def pair(first: str, second: str, params: str = "o") -> str:
     return f"def f1({params}):\n{first}\n\n\ndef f2({params}):\n{second}\n"
 
 
+@pytest.mark.parametrize("method, risk, exit_code", [
+    ('request.method == "POST"', "LOW", 0),
+    ('request.method == "POST" and request.user.can_edit', "MEDIUM", 1),
+])
+def test_http_method_dispatch_on_its_own_is_advisory(tmp_path, method, risk, exit_code):
+    def view(name, destination):
+        return (f"def {name}(request):\n"
+                '    if request.method == "GET":\n'
+                "        return render(request)\n"
+                f"    elif {method}:\n"
+                f"        {destination} = request.data\n"
+                f"        return save({destination})\n")
+
+    code, findings = check(tmp_path, {"views.py": view("students", "students") + view("projects", "projects")})
+    assert code == exit_code
+    assert [(f["rule"], f["risk"]) for f in findings] == [("RD001", risk)]
+
+
+@pytest.mark.parametrize("other, risk, exit_code", [
+    ("supervisor", "LOW", 0),
+    ("member", "HIGH", 1),
+])
+def test_nested_assignment_drift_needs_evidence_of_a_shared_target(tmp_path, other, risk, exit_code):
+    first = "    if request.user.is_teacher:\n        if not member.active:\n            member.active = True"
+    second = ("    if request.user.is_teacher:\n"
+              "        if allowed(team):\n"
+              f"            if not {other}.active:\n"
+              f"                {other}.active = True")
+    code, findings = check(tmp_path, {"views.py": pair(first, second, "request, team, member, supervisor")})
+    assert code == exit_code
+    assert [(f["rule"], f["risk"]) for f in findings] == [("RD002", risk)]
+
+
+def test_conditional_pattern_match_still_counts_as_a_predicate(tmp_path):
+    body = ("    if glob not in cache:\n"
+            "        pattern = cache[glob] = compile(glob)\n"
+            "        return pattern.match(name)\n"
+            "    return cache[glob].match(name)")
+    code, findings = check(tmp_path, {"matching.py": pair(body, body, "glob, name, cache")})
+    assert code == 1
+    assert [(f["rule"], {site["text"] for site in f["locations"]}) for f in findings] == [
+        ("RD001", {"pattern.match(name)"}),
+    ]
+
+
 # --- what is not a condition ---
 
 @pytest.mark.parametrize("body", [

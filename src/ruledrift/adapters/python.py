@@ -115,7 +115,7 @@ def extract(file: str, tree: Tree, source: bytes, notes: list[str] | None = None
                 context = [*context, *reversed(preceding)]
                 if context and not _returns_boolean(scope):
                     # a printer or builder returning a value under an if answers "what", not "yes or no"
-                    predicates = [p for p in predicates if p[2]]
+                    predicates = [p for p in predicates if p[2] or _returns_match(p[0][0], source)]
         for expressions, form, decision in predicates:
             negated = _unwrap(expressions[0]) if len(expressions) == 1 else None
             if (node.type == "if_statement" and negated is not None and negated.type == "not_operator"
@@ -306,6 +306,15 @@ def _callee_name(call: Node, source: bytes) -> str:
     if callee is not None and callee.type == "attribute":
         callee = callee.child_by_field_name("attribute")
     return _text(callee, source)
+
+
+def _returns_match(expression: Node, source: bytes) -> bool:
+    """A pattern match expresses success or failure even when returned as a match object."""
+    call = _unwrap(expression)
+    if call.type != "call":
+        return False
+    callee = call.child_by_field_name("function")
+    return callee is not None and callee.type == "attribute" and _callee_name(call, source) in {"match", "fullmatch"}
 
 
 def _negated(node: Node) -> Node | None:

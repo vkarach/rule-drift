@@ -1,4 +1,5 @@
 """`ruledrift fix` with a fake model: no network, no keys."""
+import os
 from pathlib import Path
 
 import pytest
@@ -49,7 +50,7 @@ def test_a_good_answer_passes_and_can_be_undone(project):
     assert len(asked) == 1 and "loans.py" in asked[0] and "[RD00" in asked[0]
     assert set(result.changed) == {"loans.py"} and "+def _can_apply" in result.diff
     assert (project / "loans.py").read_text() == SHARED  # written in place
-    assert (project / loop.OUT / loop.DIFF).read_text() == result.diff
+    assert (project / loop.OUT / loop.DIFF).read_bytes() == result.diff.encode("utf-8")
     assert "_can_apply" in (project / loop.OUT / loop.HTML).read_text()
     assert loop.undo(project) == ["loans.py"]
     assert (project / "loans.py").read_bytes() == before
@@ -124,7 +125,8 @@ def test_settings_file_gives_provider_key_and_apply(tmp_path, monkeypatch, capsy
     mine = tmp_path / "fix.toml"
     monkeypatch.setenv("RULEDRIFT_FIX_CONFIG", str(mine))
     assert cli.main(["config"]) == 0 and "provider" in mine.read_text()
-    assert oct(mine.stat().st_mode & 0o777) == "0o600"
+    if os.name != "nt":
+        assert mine.stat().st_mode & 0o777 == 0o600
     mine.write_text('provider = "deepseek"\napply = true\n[keys]\ndeepseek = "sk-test"\n')
     seen = {}
 
@@ -158,7 +160,8 @@ def test_config_switches_provider_with_one_command(tmp_path, monkeypatch):
     assert cli.main(["config", "deepseek:deepseek-reasoner"]) == 1  # chosen, but no key yet
     from ruledrift.fix import settings
     assert settings.load().provider == "deepseek:deepseek-reasoner"
-    assert oct(mine.stat().st_mode & 0o777) == "0o600"
+    if os.name != "nt":
+        assert mine.stat().st_mode & 0o777 == 0o600
     assert cli.main(["config", "chatgpt-web"]) == 2
     assert settings.load().provider == "deepseek:deepseek-reasoner"
 

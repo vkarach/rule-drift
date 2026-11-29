@@ -783,29 +783,31 @@ def has_domain_anchor(node: tuple) -> bool:
 
 
 def _drop_existence_checks(node: tuple) -> tuple:
-    """Drop `x` / `x != null` inside an `and` when another conjunct accesses `x.attr`."""
+    """Drop a receiver check already implied by a member test."""
     tag = node[0]
     if tag == "not":
         return ("not", _drop_existence_checks(node[1]))
     if tag in ("and", "or"):
         children = [_drop_existence_checks(c) for c in node[1:]]
-        if tag == "and":
-            kept: list[tuple] = []
-            for idx, term in enumerate(children):
-                target = _existence_target(term)
-                if target is not None and any(
-                    _accesses_member_of(other, target)
-                    for j, other in enumerate(children)
-                    if j != idx
-                ):
-                    continue
+        kept: list[tuple] = []
+        for idx, term in enumerate(children):
+            # `x is None or not x.attr` is the reject form of `x is not None and x.attr`.
+            if tag == "or" and term[0] != "null_test":
                 kept.append(term)
-            if not kept:
-                return children[0]
-            if len(kept) == 1:
-                return kept[0]
-            return ("and", *kept)
-        return (tag, *children)
+                continue
+            target = _existence_target(term if tag == "and" else _negate_atomic(term))
+            if target is not None and any(
+                _accesses_member_of(other, target)
+                for j, other in enumerate(children)
+                if j != idx
+            ):
+                continue
+            kept.append(term)
+        if not kept:
+            return children[0]
+        if len(kept) == 1:
+            return kept[0]
+        return (tag, *kept)
     return node
 
 

@@ -552,6 +552,23 @@ def _weak_edge(kind: str, detail) -> bool:
 # Fields and calls that inspect the shape of data rather than a business fact.
 _SHAPE_CALLS = frozenset({"isinstance", "issubclass", "callable", "hasattr", "len", "type", "id"})
 _SHAPE_FIELDS = frozenset({"type", "kind", "tag", "__class__", "length"})
+_HTTP_METHODS = frozenset({"GET", "HEAD", "POST", "PUT", "DELETE", "CONNECT", "OPTIONS", "TRACE", "PATCH"})
+
+
+def _http_dispatch_only(item: _NormItem) -> bool:
+    """A path selected only by HTTP method says nothing about the operation it performs."""
+    for term in _conjunctive_terms(item.norm_tree):
+        if term[:2] not in (("cmp", "=="), ("cmp", "!=")):
+            return False
+        field, method = term[2:]
+        if field[:1] != ("attr",) or field[2] != "method" or method[:2] != ("lit", "str"):
+            return False
+        receiver = field[1]
+        if receiver[:1] != ("var",) or item.names.get(receiver[1]) not in {"request", "req"}:
+            return False
+        if method[2] not in _HTTP_METHODS:
+            return False
+    return True
 
 
 def _shape_only(tree) -> bool:
@@ -591,6 +608,27 @@ def _context_only(frags: Sequence[Fragment]) -> bool:
         if not _LOCAL_LEAF.match(leaf) or re.search(r"\b(and|or)\b|&&|\|\|", leaf):
             return False
     return True
+
+
+def _branch_field(fragment: Fragment) -> tuple[str, str] | None:
+    if fragment.language != "python" or fragment.decision != "branch" or fragment.tree[0] != "and":
+        return None
+    # The Python adapter places the editable branch condition after the enclosing tests.
+    leaf = fragment.tree[-1]
+    if isinstance(leaf, tuple) and leaf[:1] == ("not",):
+        leaf = leaf[1]
+    if not isinstance(leaf, tuple) or leaf[:1] != ("attr",) or not isinstance(leaf[1], str):
+        return None
+    receiver = dict(fragment.bindings).get(leaf[1])
+    return (leaf[2], receiver) if receiver else None
+
+
+def _uncertain_branch_drift(left: _EquivClass, right: _EquivClass) -> bool:
+    if len(left.members) != 1 or len(right.members) != 1:
+        return False
+    first = _branch_field(left.members[0].fragment)
+    second = _branch_field(right.members[0].fragment)
+    return first is not None and second is not None and first[0] == second[0] and first[1] != second[1]
 
 
 _COMPARISON_METHODS = frozenset({"__eq__", "__ne__", "__lt__", "__le__", "__gt__", "__ge__"})
@@ -801,6 +839,7 @@ def detect(
     uf = _UnionFind(len(classes))
     edge_diffs: dict[tuple[int, int], tuple[str, str | tuple, str | None]] = {}
     weak_edges: set[tuple[int, int]] = set()
+    uncertain_branches: set[tuple[int, int]] = set()
     edge_pairs: dict[tuple[int, int], tuple[tuple, tuple, dict[str, str], dict[int, str]]] = {}
     for i in range(len(classes)):
         for j in range(i + 1, len(classes)):
@@ -862,6 +901,9 @@ def detect(
                 # copies that matched in the base revision drifted, whatever the new number
                 if (not shared_history and _other_threshold(drift[0], drift[1])) or _weak_edge(drift[0], drift[1]):
                     weak_edges.add((i, j))
+                if drift[0] == "extra_term" and not shared_history and _uncertain_branch_drift(left, right):
+                    weak_edges.add((i, j))
+                    uncertain_branches.add((i, j))
                 edge_diffs[(i, j)] = (drift[0], drift[1], drift[2])
                 edge_pairs[(i, j)] = (drift[3], drift[4], drift[5], drift[6])
 
@@ -982,6 +1024,9 @@ def detect(
         if (is_drift and comp_edges and all(edge in weak_edges for edge in comp_edges)) or all(
                 _shape_only(classes[idx].tree) for idx in comp_indices):
             finding_risk = "LOW"
+        routing_only = not is_drift and all(_http_dispatch_only(item) for item in comp_items)
+        if routing_only:
+            finding_risk = "LOW"
         finding_id = _stable_finding_id(group_keys)
         ignored = finding_id in ignored_ids
         diff_tuple = tuple(differences)
@@ -990,6 +1035,10 @@ def detect(
             fragments=frags,
             difference=diff_tuple,
         )
+        if routing_only:
+            hint = "Review the operations behind these HTTP method checks before sharing their conditions."
+        elif finding_risk == "LOW" and uncertain_branches.intersection(comp_edges):
+            hint = "Review whether these branches operate on the same entity before aligning their conditions."
 
         findings.append(
             Finding(

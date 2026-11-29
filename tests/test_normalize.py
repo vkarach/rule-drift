@@ -60,6 +60,14 @@ def test_case13_existence_checks_dropped_before_counting():
     assert normalize(_frag(t_guarded)) == normalize(_frag(t_plain))
 
 
+def test_reject_branch_with_explicit_null_check_matches_the_same_member_test():
+    bare = ("and", ("not", "allow"), ("attr", "item", "archived"))
+    guarded = ("and", *bare[1:], ("not", ("null_test", "identity", "item")))
+    unrelated = ("and", *bare[1:], ("not", ("null_test", "identity", "other")))
+    assert normalize(_frag(guarded, form="reject")) == normalize(_frag(bare, form="reject"))
+    assert normalize(_frag(unrelated, form="reject")) != normalize(_frag(bare, form="reject"))
+
+
 def test_algebraic_comparison_and_bool_literal_equivalence():
     t1 = (
         "and",

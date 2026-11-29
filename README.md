@@ -265,7 +265,7 @@ before each request. Tests: `--test "pytest -q"`; default is `test_command` from
 | `examples/mixed_languages` | ✗ BLOCKED, RD001: Python copies are found; the JavaScript copy is not compared with them |
 | `examples/range_comparisons`, `examples/range_comparisons_js` | ✗ BLOCKED, RD002: rules differ only in one threshold (`age < 12` / `age >= 65`) |
 | `examples/opposite_conditions` | ✗ BLOCKED, RD002: a condition and its opposite repeat the shared terms |
-| `examples/switch_copies_js` | ✓ PASSED, limitation: a guard inside a `switch` case is not matched with a flat copy |
+| `examples/switch_copies_js` | ✗ BLOCKED, RD001: a guard inside a `switch` case matches its flat copy |
 | `examples/clean/*` | ✓ PASSED: correct code that looks like a copy (shared helpers, branches of one function, distinct actions, disjoint string cases, short or generic checks, excluded tests, an ignored finding) |
 
 `tests/test_examples.py` checks every folder; a new folder under `examples/clean` is picked up automatically.
