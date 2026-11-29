@@ -72,7 +72,8 @@ def test_cli_prints_the_diff_and_writes_only_with_apply(tmp_path, monkeypatch, c
     project = tmp_path / "p"
     project.mkdir()
     (project / "loans.py").write_text((EXAMPLE / "loans.py").read_text())
-    monkeypatch.setattr(providers, "get", lambda spec: lambda system, prompt: _answer(SHARED))
+    monkeypatch.setenv("RULEDRIFT_FIX_CONFIG", str(tmp_path / "none.toml"))
+    monkeypatch.setattr(providers, "get", lambda spec, keys=None: lambda system, prompt: _answer(SHARED))
     assert cli.main(["fix", str(project), "--provider", "claude-cli"]) == 0
     out = capsys.readouterr()
     assert "✓ FIXED" in out.out and "--apply" in out.out and "sending to claude-cli: loans.py" in out.err
@@ -87,3 +88,56 @@ def test_unknown_provider_and_missing_key(monkeypatch):
     monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
     with pytest.raises(ValueError, match="DEEPSEEK_API_KEY"):
         providers.get("deepseek")
+
+
+def test_settings_file_gives_provider_key_and_apply(tmp_path, monkeypatch, capsys):
+    project = tmp_path / "p"
+    project.mkdir()
+    (project / "loans.py").write_text((EXAMPLE / "loans.py").read_text())
+    mine = tmp_path / "fix.toml"
+    monkeypatch.setenv("RULEDRIFT_FIX_CONFIG", str(mine))
+    assert cli.main(["config"]) == 0 and "provider = \"claude-cli\"" in mine.read_text()
+    assert oct(mine.stat().st_mode & 0o777) == "0o600"
+    mine.write_text('provider = "deepseek"\napply = true\n[keys]\ndeepseek = "sk-test"\n')
+    seen = {}
+
+    def fake(spec, keys=None):
+        seen.update(spec=spec, keys=keys)
+        return lambda system, prompt: _answer(SHARED)
+    monkeypatch.setattr(providers, "get", fake)
+    monkeypatch.chdir(project)
+    assert cli.main(["fix", "loans.py"]) == 0
+    assert seen == {"spec": "deepseek", "keys": {"deepseek": "sk-test"}}
+    assert (project / "loans.py").read_text() == SHARED
+    assert "sk-test" not in capsys.readouterr().out
+
+
+def test_no_provider_anywhere_says_how_to_set_one(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("RULEDRIFT_FIX_CONFIG", str(tmp_path / "none.toml"))
+    assert cli.main(["fix", str(EXAMPLE)]) == 2
+    assert "ruledrift config" in capsys.readouterr().err
+
+
+def test_saved_key_is_used_when_the_environment_has_none(monkeypatch):
+    monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
+    assert callable(providers.get("deepseek", {"deepseek": "sk-test"}))
+
+
+def test_config_switches_provider_with_one_command(tmp_path, monkeypatch):
+    mine = tmp_path / "fix.toml"
+    monkeypatch.setenv("RULEDRIFT_FIX_CONFIG", str(mine))
+    assert cli.main(["config", "gemini-cli"]) == 0
+    assert cli.main(["config", "deepseek:deepseek-reasoner"]) == 0
+    from ruledrift.fix import settings
+    assert settings.load().provider == "deepseek:deepseek-reasoner"
+    assert oct(mine.stat().st_mode & 0o777) == "0o600"
+    assert cli.main(["config", "chatgpt-web"]) == 2
+    assert settings.load().provider == "deepseek:deepseek-reasoner"
+
+
+def test_saved_values_survive_a_rewrite(tmp_path, monkeypatch):
+    from ruledrift.fix import settings
+    monkeypatch.setenv("RULEDRIFT_FIX_CONFIG", str(tmp_path / "fix.toml"))
+    want = settings.Settings("openai:gpt-4.1", 5, True, 'pytest -q "a b"', {"openai": 'sk-"x'})
+    settings.save(want)
+    assert settings.load() == want

@@ -36,13 +36,15 @@ def main(argv: list[str] | None = None) -> int:
     compare.add_argument("--out", type=Path, default=Path("ruledrift-out"))
     compare.add_argument("--verify-repro", action="store_true", help="rerun each side and compare report.json")
     fix = sub.add_parser("fix", help="let an AI model fix what check blocks; check and tests decide")
-    fix.add_argument("path", type=Path)
-    fix.add_argument("--provider", required=True, metavar="NAME[:MODEL]",
+    fix.add_argument("path", type=Path, nargs="?", default=Path("."), help="project folder or a file in it (default: .)")
+    fix.add_argument("--provider", metavar="NAME[:MODEL]",
                      help="claude-cli, gemini-cli, codex-cli (your login); openai, anthropic, deepseek, "
                           "gemini (API key from the environment)")
-    fix.add_argument("--tries", type=int, default=3, help="model answers at most (default 3)")
+    fix.add_argument("--tries", type=int, help="model answers at most (default 3)")
     fix.add_argument("--test", metavar="COMMAND", help="test command; default: test_command from experiment.toml")
     fix.add_argument("--apply", action="store_true", help="write the fix into the project when it passes")
+    config = sub.add_parser("config", help="choose who fixes: a menu, `config NAME`, or `config edit`")
+    config.add_argument("action", nargs="*", help="a provider name to switch to, or `edit`")
     args = parser.parse_args(argv)
 
     try:
@@ -50,6 +52,12 @@ def main(argv: list[str] | None = None) -> int:
             return _compare(args)
         if args.command == "fix":
             return _fix(args)
+        if args.command == "config":
+            try:
+                return _config(args.action)
+            except (EOFError, KeyboardInterrupt):
+                print("\ncancelled, nothing changed", file=sys.stderr)
+                return 1
         if not args.path.exists():
             raise FileNotFoundError(f"path does not exist: {args.path}")
         cfg = (_base_config(args.path, args.base) if args.base and args.config is None
@@ -103,19 +111,23 @@ def _compare(args: argparse.Namespace) -> int:
 
 def _fix(args: argparse.Namespace) -> int:
     from .experiment.spec import load as load_spec
-    from .fix import loop, providers
+    from .fix import loop, providers, settings
 
     root = project_dir(args.path)
     if not root.is_dir():
         raise FileNotFoundError(f"path does not exist: {args.path}")
-    ask = providers.get(args.provider)
-    test = args.test
+    mine = settings.load()
+    provider = args.provider or mine.provider
+    if not provider:
+        raise ValueError("no provider: run `ruledrift config` once, or pass --provider claude-cli")
+    ask = providers.get(provider, mine.keys)
+    test = args.test or mine.test
     if test is None and (spec := load_spec(root)) is not None:
         test = spec.test_command
     def on_send(files: list[str]) -> None:
-        print(f"ruledrift: sending to {args.provider}: {', '.join(files)}", file=sys.stderr)
+        print(f"ruledrift: sending to {provider}: {', '.join(files)}", file=sys.stderr)
 
-    result = loop.repair(root, config_mod.load(root), ask, args.tries, test, on_send)
+    result = loop.repair(root, config_mod.load(root), ask, args.tries or mine.tries, test, on_send)
     for n, step in enumerate(result.steps):
         wrote = f" -> model wrote {', '.join(step.wrote) or 'nothing'}" if step.wrote or n < len(result.steps) - 1 else ""
         print(f"try {n}: {step.verdict.removeprefix('RULEDRIFT ')} · tests {step.tests}{wrote}")
@@ -123,12 +135,65 @@ def _fix(args: argparse.Namespace) -> int:
     if result.diff:
         print(result.diff, end="")
     if result.fixed and result.changed:
-        if args.apply:
+        if args.apply or mine.apply:
             loop.apply(root, result.changed)
             print(f"written: {', '.join(sorted(result.changed))}")
         else:
             print("nothing written; run again with --apply to keep this fix")
     return 0 if result.fixed else 1
+
+
+def _config(action: list[str]) -> int:
+    import dataclasses
+    import getpass
+    import os
+    import shutil
+    import subprocess
+
+    from .fix import providers, settings
+
+    choices = [("claude-cli", "Claude, your login"), ("gemini-cli", "Gemini, your Google login"),
+               ("codex-cli", "GPT, your ChatGPT login"), ("deepseek", "DeepSeek API key"),
+               ("openai", "OpenAI API key"), ("gemini", "Gemini API key"), ("anthropic", "Claude API key")]
+    file = settings.create()
+    mine = settings.load()
+    if action == ["edit"]:
+        editor = os.environ.get("VISUAL") or os.environ.get("EDITOR") or next(
+            (e for e in ("nano", "vim", "vi", "notepad") if shutil.which(e)), None)
+        if editor:
+            subprocess.run([*editor.split(), str(file)])
+        print(f"settings: {file}")
+        return 0
+    if action:  # `ruledrift config deepseek` or `ruledrift config deepseek:deepseek-reasoner`
+        if action[0].split(":")[0] not in providers.NAMES:
+            raise ValueError(f"unknown provider {action[0]!r}; use one of: {', '.join(providers.NAMES)}")
+        provider = action[0]
+    elif sys.stdin.isatty():
+        print(f"now: {mine.provider or 'not set'}\n")
+        for n, (name, what) in enumerate(choices, 1):
+            print(f"  {n}. {name:<11} {what}" + ("   <- now" if mine.provider and mine.provider.split(':')[0] == name else ""))
+        pick = input("\nnumber (Enter keeps the current one): ").strip()
+        if not pick:
+            return 0
+        if not pick.isdigit() or not 1 <= int(pick) <= len(choices):
+            raise ValueError(f"pick a number from 1 to {len(choices)}")
+        provider = choices[int(pick) - 1][0]
+    else:
+        print(f"provider: {mine.provider or 'not set'}\nsettings: {file}")
+        return 0
+    keys = dict(mine.keys)
+    name = provider.split(":")[0]
+    env = providers.ANTHROPIC.key_env if name == "anthropic" else getattr(providers.APIS.get(name), "key_env", None)
+    if env and not os.environ.get(env) and sys.stdin.isatty():
+        key = getpass.getpass(f"{name} API key (hidden; Enter keeps the saved one): ").strip()
+        if key:
+            keys[name] = key
+    settings.save(dataclasses.replace(mine, provider=provider, keys=keys))
+    login = {"gemini-cli": "gemini", "codex-cli": "codex login"}.get(name)
+    print(f"saved: provider = {provider}" + (f"\nsign in once if you have not: {login}" if login else ""))
+    if env and not os.environ.get(env) and name not in keys:
+        print(f"no key yet: run `ruledrift config {name}` in a terminal, or set {env}")
+    return 0
 
 
 def _write_utf8(*streams) -> None:

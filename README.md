@@ -181,8 +181,9 @@ A snippet for `AGENTS.md` and a pre-commit hook: [docs/agent-integration.md](doc
 ### `ruledrift fix`: let a model fix it
 
 ```
-ruledrift fix examples/telecom_roaming/patch_b --provider claude-cli
-ruledrift fix . --provider deepseek --apply
+ruledrift config        # once: pick your provider (and keys) in your own settings file
+ruledrift fix           # fix the project in this folder
+ruledrift fix portal.py # or the project this file is in
 ```
 
 The model only writes code. Each answer goes into a scratch copy, then `ruledrift check` and the
@@ -195,6 +196,11 @@ change `ruledrift.toml`: the settings of the original project are used.
 | `claude-cli`, `gemini-cli`, `codex-cli` | your own login in that command line tool, no key |
 | `anthropic`, `openai`, `gemini`, `deepseek` | `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `DEEPSEEK_API_KEY` |
 
+`ruledrift config` shows a menu: pick a number, paste a key if it asks (it stays hidden).
+`ruledrift config gemini-cli` switches in one command, `ruledrift config edit` opens the file
+`~/.config/ruledrift/fix.toml` (readable only by you, never in a project): `provider`, `tries`,
+`apply`, `test` and `[keys]`. An environment variable wins over a saved key.
+Flags override it for one run: `ruledrift fix --provider deepseek --apply`.
 Pick a model with `NAME:MODEL`, e.g. `openai:gpt-4.1`. The files sent to the provider are listed
 before each request. Tests: `--test "pytest -q"`; default is `test_command` from `experiment.toml`.
 

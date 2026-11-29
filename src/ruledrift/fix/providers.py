@@ -43,23 +43,23 @@ LOGIN = {"claude": "claude", "gemini": "gemini", "codex": "codex login"}
 NAMES = sorted([*APIS, "anthropic", *CLIS])
 
 
-def get(spec: str) -> Ask:
+def get(spec: str, keys: dict[str, str] | None = None) -> Ask:
     """`deepseek`, `openai:gpt-4.1`, `anthropic:claude-opus-5-5`, `claude-cli` ..."""
     name, _, model = spec.partition(":")
     if name in CLIS:
         return _cli(CLIS[name], model)
     if name == "anthropic":
-        return _anthropic(_key(ANTHROPIC), model or ANTHROPIC.model)
+        return _anthropic(_key(ANTHROPIC, (keys or {}).get(name)), model or ANTHROPIC.model)
     if name in APIS:
         api = APIS[name]
-        return _openai(api.url, _key(api), model or api.model)
+        return _openai(api.url, _key(api, (keys or {}).get(name)), model or api.model)
     raise ValueError(f"unknown provider {name!r}; use one of: {', '.join(NAMES)}")
 
 
-def _key(api: Api) -> str:
-    key = os.environ.get(api.key_env, "").strip()
+def _key(api: Api, saved: str | None) -> str:
+    key = os.environ.get(api.key_env, "").strip() or (saved or "").strip()
     if not key:
-        raise ValueError(f"set {api.key_env} in the environment (keys are never read from files)")
+        raise ValueError(f"no key: set {api.key_env} or add it under [keys] in `ruledrift config`")
     return key
 
 
