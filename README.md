@@ -5,6 +5,7 @@
 <p align="center">
   <a href="https://github.com/vkarach/rule-drift/actions/workflows/main-ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/vkarach/rule-drift/main-ci.yml?branch=main&label=tests&style=flat-square&labelColor=282a30&logo=github&logoColor=white" alt="Tests"></a>
   <a href="#test-coverage-and-crap-scores"><img src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fvkarach%2Frule-drift%2Fbadges%2Fcoverage.json&style=flat-square" alt="Test coverage"></a>
+  <a href="#test-coverage-and-crap-scores"><img src="https://img.shields.io/badge/C.R.A.P.-8.2-93c3a9?style=flat-square&labelColor=282a30" alt="C.R.A.P. score 8.2"></a>
   <br>
   <a href="#quick-start"><img src="https://img.shields.io/badge/Python-3.12%2B-93c3a9?style=flat-square&labelColor=282a30&logo=python&logoColor=white" alt="Python 3.12+"></a>
   <a href="#rules"><img src="https://img.shields.io/badge/checks-Python_%7C_JavaScript-93c3a9?style=flat-square&labelColor=282a30" alt="Checks Python and JavaScript"></a>
@@ -15,6 +16,16 @@
   <br>
   <img src="https://img.shields.io/badge/DT_IT_Hackathon_2026-Green_CI_Lies-d9534f?style=flat-square&labelColor=282a30" alt="DT IT Hackathon 2026, Green CI Lies">
 </p>
+
+| Check | Result |
+|---|---|
+| Tests | 1078 passed |
+| Mutation matrix: 1020 Python and JavaScript drifts | 100% detected |
+| Generated projects | 538 of 538 as expected |
+| Real code: precision of all findings | 78.9% |
+| Real code: precision of blocking findings | 80.9% |
+| Smoke cases | 57 of 57 |
+| RuleDrift on its own source | PASSED |
 
 A deterministic quality gate for AI-generated code. It finds a condition — a business rule such as
 `o.ready && !o.hold` — written in more than one place, and copies of it that no longer match.
