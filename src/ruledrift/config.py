@@ -38,20 +38,20 @@ def load(root: Path, explicit: Path | None = None) -> Config:
     path = explicit or project_dir(root) / CONFIG_NAME
     if explicit is None and not path.is_file():
         return Config()
-    return _parse(path, path.read_text(encoding="utf-8"))
+    return parse(path.read_text(encoding="utf-8"), path)
 
 
 def for_check(root: Path, explicit: Path | None = None, base: str | None = None) -> tuple[Config, list[str]]:
     if explicit or not base:
         return load(root, explicit), []
-    # the patch under review must not choose the settings it is judged by
+    # a patch must not choose the settings it is judged by
     folder = project_dir(root)
     commit = changes.resolve(folder, base)
-    files = changes.files_at(folder, commit, lambda paths: [p for p in paths if p == CONFIG_NAME])
-    before = files[0][1] if files else None
-    path = folder / CONFIG_NAME
-    after = path.read_bytes() if path.is_file() else None
-    config = Config() if before is None else _parse(path, before.decode("utf-8"))
+    found = changes.files_at(folder, commit, lambda paths: [p for p in paths if p == CONFIG_NAME])
+    before = found[0][1] if found else None
+    current = folder / CONFIG_NAME
+    after = current.read_bytes() if current.is_file() else None
+    config = Config() if before is None else parse(before.decode("utf-8"), f"{base}:{CONFIG_NAME}")
     if _lines(before) == _lines(after):
         return config, []
     return config, [f"{CONFIG_NAME} differs from the base revision, so the base settings are used"]
@@ -61,7 +61,7 @@ def _lines(content: bytes | None) -> list[bytes] | None:
     return None if content is None else content.splitlines()
 
 
-def _parse(path: Path, text: str) -> Config:
+def parse(text: str, path: Path | str) -> Config:
     data = tomllib.loads(text)
     unknown = sorted(set(data) - set(Config.__dataclass_fields__))
     if unknown:

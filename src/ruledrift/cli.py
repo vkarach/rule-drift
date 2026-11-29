@@ -42,7 +42,7 @@ def main(argv: list[str] | None = None) -> int:
             raise FileNotFoundError(f"path does not exist: {args.path}")
         cfg, headlines = config_mod.for_check(args.path, args.config, args.base)
         cache = None if args.no_cache or args.verify_repro else Cache(project_dir(args.path), cfg)
-        report = pipeline.run(args.path, cfg, args.base, cache, on_unreadable=_cannot_read, headlines=headlines)
+        report = pipeline.run(args.path, cfg, args.base, cache, _cannot_read, headlines)
         if args.experiment:  # runs project code, so only on request
             report.experiment = run_experiment(args.path, report.findings)
         if cache:

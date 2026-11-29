@@ -125,7 +125,7 @@ ruledrift compare <path_a> <path_b> [--verify-repro] [--out <dir>]
 | `--format agent` | compact output for coding agents, see [docs/agent-integration.md](docs/agent-integration.md) |
 | `--experiment` | apply a new requirement from `experiment.toml` to one copy, then to every copy, in a temporary copy of the project, and run the probes: shows which paths one edit misses |
 | `--verify-repro` | run a second time in a fresh process, compare `report.json` byte by byte and print its SHA-256 |
-| `--no-cache` | parse every file again (by default unchanged files are reused from the user cache folder, or `RULEDRIFT_CACHE_DIR`) |
+| `--no-cache` | parse every file again (by default unchanged files are reused) |
 | `--out` | folder for the reports, default `ruledrift-out` |
 
 Files written to `--out`:
@@ -168,6 +168,8 @@ ignore = []          # finding ids a person accepted as intentional copies
 
 With `--base` the settings come from that revision, so a patch cannot relax the check that judges it.
 A changed `ruledrift.toml` is reported. `--config <file>` is used as given.
+
+Files saved as UTF-16 or UTF-32 are not read, and the check ends as incomplete.
 
 ## Use with an AI coding agent
 

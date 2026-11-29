@@ -127,7 +127,7 @@ ruledrift compare <path_a> <path_b> [--experiment] [--verify-repro] [--out <dir>
 
 **Config** (`ruledrift.toml`): include and exclude patterns, minimum terms,
 failing risk level (default `MEDIUM`), ignored finding ids. With `--base` the file is read from the
-base revision and a changed file is reported; `--config` is used as given.
+base revision and a changed file is reported in the analysis notes; `--config` is used as given.
 
 ## Rules
 
@@ -169,10 +169,8 @@ Skip `node_modules`, virtual environments, build output, reports and the cache b
 - the whole cache is dropped when the tool version, a grammar version or the config changes
 - only parsing and adapters are skipped; grouping, drift and risk always run over all
   fragments, because a changed file can copy a rule from an unchanged one
-- plain JSON, so reading it never runs code
-- kept in the user cache folder (or `RULEDRIFT_CACHE_DIR`), one folder per checked project; a cache
-  inside the checked folder is never read, because the author of the code could forge it
-- a damaged entry is ignored and the file is parsed again
+- plain JSON in `.ruledrift_cache/` with its own `.gitignore`, so reading it never runs code
+- a damaged entry, or one not signed with this user's key, is ignored and the file is parsed again
 - the report is byte-identical with and without the cache, cache statistics go to stderr
 
 ## Use by an AI agent
