@@ -39,6 +39,7 @@ def extract(file: str, tree: Tree, source: bytes, notes: list[str] | None = None
         form: Literal["accept", "reject"] = "accept"
         context = []
         switch = None
+        accepted_case = False
         if node.type == "if_statement":
             context = if_context(node, scope)
             if context is None:
@@ -53,6 +54,8 @@ def extract(file: str, tree: Tree, source: bytes, notes: list[str] | None = None
                 continue
             expressions, outcome = group
             form = "accept" if outcome == "true" else "reject"
+            # `case X: if (bad) return false; return true;` accepts exactly when X holds and no guard fires.
+            accepted_case = switch is not None and outcome == "false" and _returns_true_next(expressions[-1])
         else:
             expression = node.child_by_field_name("body") if node.type == "arrow_function" else _first_child(node)
             if expression is None or expression.has_error or not _is_condition(_unwrap(expression)):
@@ -75,6 +78,8 @@ def extract(file: str, tree: Tree, source: bytes, notes: list[str] | None = None
             outer.append(("cmp", "==", lower(selector), lower(value)))
         terms = [lower(expression) for expression in expressions]
         condition = terms[0] if len(terms) == 1 else ("or", *terms)
+        if accepted_case:
+            form, condition = "accept", ("not", condition)
         if outer:
             condition = ("and", *outer, condition)
         if isinstance(condition, str):
@@ -135,6 +140,14 @@ def _guard(node: Node, source: bytes) -> tuple[Node, str | tuple] | None:
     if statement.type == "throw_statement":
         return condition, syntax_tokens(value, source)
     return None
+
+
+def _returns_true_next(condition: Node) -> bool:
+    statement = condition.parent.parent.next_named_sibling  # condition -> (header) -> if_statement
+    while statement is not None and statement.is_extra:
+        statement = statement.next_named_sibling
+    value = _first_child(statement) if statement is not None and statement.type == "return_statement" else None
+    return value is not None and _unwrap(value).type == "true"
 
 
 def _switch_context(node: Node, scope: Node, source: bytes) -> tuple[Node, Node] | Literal[False] | None:

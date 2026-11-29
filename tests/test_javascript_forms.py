@@ -51,6 +51,13 @@ def test_case_with_its_own_entry_adds_the_selector_to_the_rule(cases):
     assert (fragment.form, selector[:3], term) == ("reject", ("cmp", "==", "$0"), ("attr", "$1", "a"))
 
 
+def test_case_guard_followed_by_return_true_accepts_the_case():
+    fragment = only('function f(o, k) { switch (k) { case "a": if (!o.x || o.y) { return false; } return true; } }')
+
+    selector, term = fragment.tree[1], fragment.tree[2]
+    assert (fragment.form, selector[:3], term[0]) == ("accept", ("cmp", "==", "$0"), "not")
+
+
 @pytest.mark.parametrize(
     "source, symbol",
     [
