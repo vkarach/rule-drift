@@ -16,7 +16,7 @@ from .source import project_dir
 
 START = """RuleDrift finds copies of one business rule that no longer agree.
 
-  ruledrift check .          check the project in this folder
+  ruledrift check            check the project in this folder (or: ruledrift check PATH)
   ruledrift fix              let an AI fix what check found (asks which AI the first time)
   ruledrift config           change which AI fixes, or add an API key
 
@@ -29,7 +29,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="ruledrift")
     sub = parser.add_subparsers(dest="command")
     check = sub.add_parser("check", help="check a project or a file")
-    check.add_argument("path", type=Path)
+    check.add_argument("path", type=Path, nargs="?", default=Path("."), help="project folder or file (default: .)")
     check.add_argument("--config", type=Path)
     check.add_argument("--out", type=Path, default=Path("ruledrift-out"))
     check.add_argument("--base", metavar="REV", help="judge only findings touched since this git revision")
