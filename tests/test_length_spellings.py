@@ -31,3 +31,8 @@ def test_spellings_of_empty_and_non_empty_are_one_rule(tmp_path, ext, first, sec
 ])
 def test_a_different_boundary_stays_drift(tmp_path, ext, first, second):
     assert rules(tmp_path, ext, first, second) == ["RD002"]
+
+
+def test_checks_for_empty_and_for_one_element_are_not_reported_as_drift(tmp_path):
+    first, second = "Array.isArray(o.dates) && o.dates.length !== 1", "Array.isArray(o.headers) && o.headers.length !== 0"
+    assert rules(tmp_path, "js", first, second) == []

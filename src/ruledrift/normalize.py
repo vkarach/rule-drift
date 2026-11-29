@@ -544,7 +544,7 @@ def _length_bound(node: tuple) -> tuple:
     measured = (left[:2] == ("call", "len") and len(left) == 3) or (left[0] == "attr" and left[2] == "length")
     if measured and _is_numeric_lit(right):
         if (op, right[2]) in _NON_EMPTY_BOUNDS:
-            return ("cmp", ">", left, _make_lit(0))
+            return ("cmp", "!=", left, _make_lit(0))
         if (op, right[2]) in _EMPTY_BOUNDS:
             return ("cmp", "==", left, _make_lit(0))
     return node
