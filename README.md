@@ -241,6 +241,18 @@ findings and of the blocking ones. `tests/test_real_code.py` fails on a finding 
 when precision drops; `tests/test_determinism.py` reruns with other hash seeds, folders, file
 orders, the cache and in one process, and compares every output byte for byte.
 
+## Mutation matrix
+
+```
+uv run python tools/mutation_matrix.py
+```
+
+Writes one rule in two files: the original and a copy in another code form, unchanged (RD001
+expected) or with one change (RD002 expected). The changes are a missing or added term, `or`
+instead of `and`, a different number, boundary or string, and a negated term. Prints the score of
+each form and the total; `--all` lists every miss. Exit 0 means all cases are as expected. It
+measures what is detected, not false alarms on correct code.
+
 ## How it works
 
 1. tree-sitter parses Python, JavaScript and TypeScript; a file with a syntax error is still analysed where possible.
