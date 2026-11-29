@@ -3,7 +3,7 @@ import sys
 from pathlib import Path
 
 from . import config as config_mod
-from . import changes, pipeline, repro, risk
+from . import changes, pipeline, repro, risk, stats
 from .cache import Cache
 from .report.compare_report import names_for, to_compare, to_compare_json
 from .report.agent_report import to_agent
@@ -28,6 +28,8 @@ def main(argv: list[str] | None = None) -> int:
     check.add_argument("--experiment", action="store_true",
                        help="run the project tests and probes from experiment.toml in a temporary copy")
     check.add_argument("--format", choices=["text", "agent"], default="text", help="console output style")
+    check.add_argument("-v", "--verbose", action="store_true",
+                       help="add code statistics, analysis limits, version and cache lines")
     compare = sub.add_parser("compare", help="compare two projects or files side by side")
     compare.add_argument("path_a", type=Path)
     compare.add_argument("path_b", type=Path)
@@ -53,12 +55,13 @@ def main(argv: list[str] | None = None) -> int:
         report_file.write_text(to_json(report), encoding="utf-8", newline="\n")
         (args.out / "report.sarif").write_text(to_sarif(report), encoding="utf-8", newline="\n")
         text = (to_agent(report, cfg.fail_on) if args.format == "agent"
-                else to_text(report, cfg.fail_on, use_color()))
+                else to_text(report, cfg.fail_on, use_color(),
+                             stats.rows(stats.collect(args.path, cfg)) if args.verbose else None))
         if args.verify_repro:
             digest = repro.verify(report_file.read_bytes(), _rerun_args(args))
             text += f"reproducible: report.json sha256 {digest}\n"
         sys.stdout.write(text)
-        if cache:  # after the report, so the verdict stays the first line in a terminal
+        if cache and args.verbose:  # after the report, so the verdict stays the first line in a terminal
             sys.stdout.flush()
             print(f"cache: {cache.reused} files reused, {cache.parsed} parsed", file=sys.stderr)
         return 2 if report.unreadable else risk.exit_code(report.risk, cfg.fail_on)
