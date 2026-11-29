@@ -110,3 +110,9 @@ def test_quoted_file_name_in_a_diff_is_refused():
 
 def test_hunk_without_a_file_is_ignored():
     assert changes._parse("diff --git a/x b/x\n@@ -1 +1 @@\n") == {}
+
+
+def test_version_flag_prints_the_installed_version(capsys):
+    with pytest.raises(SystemExit) as stop:
+        cli.main(["--version"])
+    assert stop.value.code == 0 and capsys.readouterr().out.strip() == f"ruledrift {cli.__version__}"

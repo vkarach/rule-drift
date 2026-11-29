@@ -80,6 +80,19 @@ ruledrift 0.1.0 · input be05e866a18d
 The first line is the verdict, the only colored line (labels are dimmed). Color is off when the output is not a
 terminal or `NO_COLOR` is set.
 
+### Install as a command
+
+To run `ruledrift` from any folder without `uv run` (also needed for `ruledrift mcp` below):
+
+```
+uv tool install .                                          # from this checkout
+uv tool install git+https://github.com/vkarach/rule-drift  # or straight from GitHub
+ruledrift --version
+```
+
+If the shell does not find `ruledrift`, run `uv tool update-shell` once and open a new terminal.
+Without installing: `uv run ruledrift ...` from this folder, or Docker (see [Reproducibility](#reproducibility)).
+
 ## Verdicts and exit codes
 
 | Verdict | Exit | Meaning |
@@ -191,6 +204,8 @@ Hints are templates filled from the finding, so the loop stays reproducible.
 A snippet for `AGENTS.md` and a pre-commit hook: [docs/agent-integration.md](docs/agent-integration.md).
 
 ### `ruledrift mcp`: a tool inside your AI agent
+
+Install the command first ([Install as a command](#install-as-a-command)), then:
 
 ```
 claude mcp add ruledrift -- ruledrift mcp        # Claude Code

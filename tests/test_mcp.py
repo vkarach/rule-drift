@@ -70,3 +70,14 @@ def test_cli_serves_over_stdio():
     done = subprocess.run([sys.executable, "-m", "ruledrift", "mcp"], input=request, capture_output=True,
                           text=True, timeout=60)
     assert done.returncode == 0 and json.loads(done.stdout)["result"]["tools"][0]["name"] == "check"
+
+
+def test_cli_reads_utf8_requests_whatever_the_console_code_page(tmp_path):
+    folder = tmp_path / "проект"
+    folder.mkdir()
+    request = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+               "params": {"name": "check", "arguments": {"path": str(folder / "нет")}}}
+    done = subprocess.run([sys.executable, "-m", "ruledrift", "mcp"], capture_output=True, timeout=60,
+                          input=(json.dumps(request, ensure_ascii=False) + "\n").encode("utf-8"))
+    text = json.loads(done.stdout.decode("utf-8"))["result"]["content"][0]["text"]
+    assert "проект" in text and "нет" in text

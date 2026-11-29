@@ -120,7 +120,13 @@ def _error(msg_id, code: int, text: str) -> dict:
     return {"jsonrpc": "2.0", "id": msg_id, "error": {"code": code, "message": text}}
 
 
-def serve(stdin=sys.stdin, stdout=sys.stdout) -> int:
+def serve(stdin=None, stdout=None) -> int:
+    stdin, stdout = stdin or sys.stdin, stdout or sys.stdout
+    if hasattr(stdin, "reconfigure"):  # MCP is UTF-8; a Windows pipe would be read as the ANSI code page
+        stdin.reconfigure(encoding="utf-8", errors="replace")
+    if stdin.isatty():
+        sys.stderr.write("ruledrift mcp: waiting for an MCP client on stdin (Ctrl+C to stop).\n"
+                         "Connect it from your agent instead: claude mcp add ruledrift -- ruledrift mcp\n")
     for line in stdin:
         if not line.strip():
             continue

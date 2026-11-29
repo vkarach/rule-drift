@@ -2,7 +2,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from . import config as config_mod
+from . import __version__, config as config_mod
 from . import changes, pipeline, repro, risk, stats
 from .cache import Cache
 from .report.compare_report import names_for, to_compare, to_compare_json
@@ -27,7 +27,8 @@ More: ruledrift check -h, ruledrift fix -h
 def main(argv: list[str] | None = None) -> int:
     _write_utf8(sys.stdout, sys.stderr)
     parser = argparse.ArgumentParser(prog="ruledrift")
-    sub = parser.add_subparsers(dest="command")
+    parser.add_argument("-V", "--version", action="version", version=f"ruledrift {__version__}")
+    sub =parser.add_subparsers(dest="command")
     check = sub.add_parser("check", help="check a project or a file")
     check.add_argument("path", type=Path, nargs="?", default=Path("."), help="project folder or file (default: .)")
     check.add_argument("--config", type=Path)

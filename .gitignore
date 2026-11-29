@@ -3,6 +3,7 @@ __pycache__/
 .venv/
 venv/
 .env
+opencode.json
 build/
 dist/
 *.egg-info/
@@ -10,10 +11,11 @@ dist/
 .ruff_cache/
 .mypy_cache/
 .coverage
-/target/coverage/python/
+/target/
 /.metrics/crap.edn
 htmlcov/
 node_modules/
 reports/
 .ruledrift_cache/
 ruledrift-out/
+.idea/
