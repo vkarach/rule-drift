@@ -402,9 +402,10 @@ def _resolve_call_args_for_copy(
 ) -> list[str] | None:
     """Map `target_vars` (`['$0', ...]`) to `copy_frag`'s local variable names."""
     copy_tree, copy_names = normalize_with_names(copy_frag)
+    bound = {name for _, name in copy_frag.bindings}
     if len(target_vars) == 1 and target_vars[0] != "$self":
         if "$0" in copy_names:
-            return [copy_names["$0"]]
+            return [copy_names["$0"]] if copy_names["$0"] in bound else None
         if len(copy_frag.bindings) == 1:
             return [copy_frag.bindings[0][1]]
         return None
@@ -425,7 +426,7 @@ def _resolve_call_args_for_copy(
                 best_score = score
                 best_map = cand
 
-    if best_map is None:
+    if best_map is None or not bound.issuperset(best_map.values()):
         return None
     return [best_map[tv] for tv in target_vars]
 
@@ -628,6 +629,8 @@ def _synthesize_patch(
     for idx, var in enumerate(ordered_vars):
         raw_name = target_names.get(var, f"arg{idx}" if var != "$self" else "self")
         clean = raw_name if raw_name.isidentifier() else f"arg{idx}"
+        if clean == "this":
+            clean = "self"
         if clean in seen_params:
             clean = f"{clean}_{idx}"
         seen_params.add(clean)

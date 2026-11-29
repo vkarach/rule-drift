@@ -87,11 +87,11 @@ def test_multiline_arrow_keeps_utf8_offsets_and_binding_names():
     [fragment] = extract(source)
 
     assert fragment.symbol == "pórtal"
-    assert fragment.bindings == (("$0", "ready"), ("$1", "order"))
+    assert fragment.bindings == (("$1", "order"),)
     assert fragment.loc == Location("dispatch.js", 2, 3)
     assert fragment.span == (len(prefix), len(prefix) + len(expression))
     assert fragment.tree == (
-        "and", ("destructured", "parameter[0].ready", "$0"), ("not", ("attr", "$1", "hold")),
+        "and", ("attr", "$0", "ready"), ("not", ("attr", "$1", "hold")),
     )
 
 

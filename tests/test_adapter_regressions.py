@@ -99,7 +99,7 @@ def test_local_shadowing_does_not_inherit_the_parameter_property():
         }
     """)
 
-    assert unshadowed.tree[1] == ("destructured", "parameter[0].ready", "$0")
+    assert unshadowed.tree[1] == ("attr", "$0", "ready")
     assert shadowed.tree[1] == ("attr", "$0", "available")  # the local const, not the parameter
 
 

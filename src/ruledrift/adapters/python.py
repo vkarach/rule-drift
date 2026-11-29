@@ -6,7 +6,7 @@ from typing import Literal
 from tree_sitter import Node, Tree
 
 from ..model import Fragment, Location
-from ._syntax import Exit, boolean_operands, exit_chain, guard_group, if_context, is_answer, syntax_tokens
+from ._syntax import Exit, boolean_operands, exit_chain, guard_group, if_context, is_answer, syntax_tokens, verdict
 from ._syntax import source_text as _text
 from ._syntax import unwrap_parentheses as _unwrap
 from ._syntax import walk as _walk
@@ -144,6 +144,8 @@ def _own_predicates(node: Node, source: bytes, grouped_guards: set[Node], note: 
                 return [([condition], "reject", "")]
             if _unwrap(value).type == "true":
                 return [([condition], "accept", "")]
+            if (form := verdict(_unwrap(value), source)) is not None:
+                return [([condition], form, "")]
     for statement in statements:
         if statement.type == "expression_statement":
             expr = _return_value(statement)

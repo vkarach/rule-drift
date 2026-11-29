@@ -101,6 +101,21 @@ def is_answer(value: Node, source: bytes, kinds: Container[str], calls: Containe
     return True
 
 
+_VERDICT_KEYS = {"accepted", "allowed", "approved", "authorized", "eligible", "ok", "success", "valid"}
+
+
+def verdict(value: Node, source: bytes) -> str | None:
+    # a constant reply object such as {ok: false} says whether the request passed
+    if value.type not in {"object", "dictionary"}:
+        return None
+    flags = set()
+    for pair in value.named_children:
+        key, flag = pair.child_by_field_name("key"), pair.child_by_field_name("value")
+        if key is not None and flag is not None and source_text(key, source).strip("\"'") in _VERDICT_KEYS:
+            flags.add(flag.type)
+    return {frozenset({"false"}): "reject", frozenset({"true"}): "accept"}.get(frozenset(flags))
+
+
 def boolean_operands(node: Node, operator: str) -> list[Node]:
     """Flatten long associative chains while preserving the existing short-tree shape."""
     left, right = node.child_by_field_name("left"), node.child_by_field_name("right")

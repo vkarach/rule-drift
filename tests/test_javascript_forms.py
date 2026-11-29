@@ -86,17 +86,17 @@ def test_loop_and_var_declarations_decide_what_is_local(source, receiver):
 
 
 @pytest.mark.parametrize(
-    "source, path",
+    "source, receiver",
     [
-        ("const f = ({a /* c */}) => a.x && a.y;", "parameter[0].a"),
-        ("const f = ({user: {a}}) => a.x && a.y;", "parameter[0].user.a"),
-        ("const f = ({a, ...rest}) => a.x && rest.y;", "parameter[0].a"),
-        ("function f({a}) { const n = 1; log(); n.m = 1; a = a.trim(); return a.x && a.y; }", "parameter[0].a"),
-        ("function f({a}, g = (v) => a.x && v) {}", "outer[1].parameter[0].a"),
+        ("const f = ({a /* c */}) => a.x && a.y;", A),
+        ("const f = ({user: {a}}) => a.x && a.y;", ("attr", ("attr", "$0", "user"), "a")),
+        ("const f = ({a, ...rest}) => a.x && rest.y;", A),
+        ("function f({a}) { const n = 1; log(); n.m = 1; a = a.trim(); return a.x && a.y; }", A),
+        ("function f({a}, g = (v) => a.x && v) {}", A),
     ],
 )
-def test_destructured_parameter_keeps_its_property_path(source, path):
-    assert only(source).tree[1] == ("attr", ("destructured", path, "$0"), "x")
+def test_destructured_parameter_reads_as_a_property(source, receiver):
+    assert only(source).tree[1] == ("attr", receiver, "x")
 
 
 @pytest.mark.parametrize(

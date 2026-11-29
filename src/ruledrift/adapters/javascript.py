@@ -1,11 +1,12 @@
+import re
 from collections.abc import Iterator
 from math import isfinite
-from typing import Literal
+from typing import Literal, NamedTuple
 
 from tree_sitter import Node, Tree
 
 from ..model import Fragment, Location
-from ._syntax import Exit, boolean_operands, exit_chain, guard_group, if_context, is_answer, syntax_tokens
+from ._syntax import Exit, boolean_operands, exit_chain, guard_group, if_context, is_answer, syntax_tokens, verdict
 from ._syntax import source_text as _text
 from ._syntax import unwrap_parentheses as _unwrap
 from ._syntax import walk
@@ -24,6 +25,13 @@ _CALLS = {"call_expression", "new_expression"}
 _ANSWERS = _CALLS | {"array", "false", "null", "number", "object", "string", "template_string", "undefined"}
 
 type _Form = Literal["accept", "reject"]
+type _Predicate = tuple[list[Node], _Form, str]
+_PLAIN_PATH = re.compile(r"((?:outer\[\d+\]\.)?parameter\[\d+\])((?:\.[^.=\[\]]+)+)")
+
+
+class _Module(NamedTuple):
+    constants: dict[str, tuple]
+    names: frozenset[str]
 
 
 def extract(file: str, tree: Tree, source: bytes, notes: list[str] | None = None) -> list[Fragment]:
@@ -32,6 +40,7 @@ def extract(file: str, tree: Tree, source: bytes, notes: list[str] | None = None
     scope_names: dict[Node, set[str]] = {}
     grouped_guards: set[Node] = set()
     chained: set[Node] = set()
+    module = _module(tree.root_node, source)
     for node in walk(tree.root_node):
         if node.type not in {"if_statement", "arrow_function", "return_statement"}:
             continue
@@ -50,34 +59,137 @@ def extract(file: str, tree: Tree, source: bytes, notes: list[str] | None = None
             switch = _switch_context(node, scope, source)
             if switch is False:
                 continue
-            found: list[tuple[list[Node], _Form]] = []
+            found: list[_Predicate] = []
             if (chain := exit_chain(node, source, chained, _refusal, _guard, _succeeds)) is not None:
-                found.append((chain, "reject"))
-            if (group := guard_group(node, source, grouped_guards, _guard)) is not None:
-                found.append((group[0], "accept" if group[1] == "true" else "reject"))
+                found.append((chain, "reject", ""))
+            found.extend(_own_predicates(node, source, grouped_guards))
             if not found and node not in chained and notes is not None:
                 notes.append(f"{file}:{node.start_point.row + 1}: JavaScript branch has no standalone guard fragment")
         else:
             expression = node.child_by_field_name("body") if node.type == "arrow_function" else _first_child(node)
-            if expression is None or expression.has_error or not _is_condition(_unwrap(expression)):
-                continue
-            found = [([expression], "accept")]
+            found = _value_predicates(expression)
 
-        for expressions, form in found:
-            fragments.append(_fragment(file, source, scope, scope_names, context, switch, expressions, form))
+        for expressions, form, decision in found:
+            fragments.append(_fragment(
+                file, source, scope, scope_names, module, context, switch, expressions, form, decision,
+            ))
     return fragments
 
 
+def _own_predicates(node: Node, source: bytes, grouped_guards: set[Node]) -> list[_Predicate]:
+    if (group := guard_group(node, source, grouped_guards, _guard)) is not None:
+        return [(group[0], "accept" if group[1] == "true" else "reject", "")]
+    header = node.child_by_field_name("condition")
+    condition = _first_child(header) if header is not None else None
+    if condition is None or node.has_error:
+        return []
+    statements = _body(node.child_by_field_name("consequence"))
+    if not statements:
+        alternative = node.child_by_field_name("alternative")
+        other = _body(_first_child(alternative)) if alternative is not None else []
+        acts = any(statement.type == "expression_statement" for statement in other)
+        return [([condition], "reject", "else action")] if acts else []
+    *prefix, last = statements
+    if all(_called(statement) is not None for statement in prefix):
+        value = _first_child(last)
+        value = _unwrap(value) if value is not None else None
+        if last.type == "throw_statement":
+            return [([condition], "reject", "")]
+        # a call before a bare return is the work itself
+        if last.type == "return_statement" and not (prefix and value is None):
+            if value is None or value.type in {"false", "null", "undefined"}:
+                return [([condition], "reject", "")]
+            if value.type == "true":
+                return [([condition], "accept", "")]
+            if (form := verdict(value, source)) is not None:
+                return [([condition], form, "")]
+    for statement in statements:
+        if statement.type == "expression_statement":
+            if (callee := _called(statement)) is None:
+                break
+            member = callee.child_by_field_name("property")
+            return [([condition], "accept", "call " + _text(member or callee, source))]
+        if statement.type in {"break_statement", "continue_statement"}:
+            return [([condition], "accept", statement.type.removesuffix("_statement"))]
+        if statement.type in {"return_statement", "throw_statement"}:
+            value = _first_child(statement)
+            inner = _unwrap(value) if value is not None else None
+            if inner is not None and inner.type in {"number", "string", "false", "null", "true", "undefined"}:
+                return [([condition], "accept", "return " + _text(value, source))]
+            if inner is not None and inner.type in {"array", "object"}:
+                if not any(child.type in _CONDITION_NODES for child in walk(inner)):
+                    return [([condition], "accept", "return " + inner.type)]
+            break
+    return []
+
+
+def _value_predicates(expression: Node | None) -> list[_Predicate]:
+    if expression is None or expression.has_error:
+        return []
+    inner = _unwrap(expression)
+    if inner.type == "ternary_expression":
+        test = inner.child_by_field_name("condition")
+        yes, no = (inner.child_by_field_name(field).type for field in ("consequence", "alternative"))
+        if yes == no and yes in {"false", "true", "null", "undefined"} or not _is_condition(_unwrap(test)):
+            return []
+        return [([test], "reject" if (yes, no) == ("false", "true") else "accept", "conditional choice")]
+    return [([expression], "accept", "")] if _is_condition(inner) else []
+
+
+def _body(statement: Node | None) -> list[Node]:
+    if statement is None:
+        return []
+    if statement.type != "statement_block":
+        return [] if statement.type == "empty_statement" else [statement]
+    return [child for child in statement.named_children if not child.is_extra]
+
+
+def _called(statement: Node) -> Node | None:
+    if statement.type != "expression_statement" or (value := _first_child(statement)) is None:
+        return None
+    if value.type == "await_expression" and (value := _first_child(value)) is None:
+        return None
+    return value.child_by_field_name("function") if value.type == "call_expression" else None
+
+
+def _module(root: Node, source: bytes) -> _Module:
+    constants, names = {}, set()
+    for statement in root.named_children:
+        if statement.type == "export_statement":
+            statement = statement.child_by_field_name("declaration") or statement
+        if statement.type == "import_statement":
+            names.update(_text(node, source) for node in walk(statement) if node.type == "identifier")
+        elif (name := statement.child_by_field_name("name")) is not None:
+            names.add(_text(name, source))
+        if statement.type not in {"lexical_declaration", "variable_declaration"}:
+            continue
+        names.update(_declaration_names(statement, source))
+        if _text(statement, source).split(None, 1)[0] != "const":
+            continue
+        for declarator in statement.named_children:
+            if declarator.type != "variable_declarator":
+                continue
+            name, value = declarator.child_by_field_name("name"), declarator.child_by_field_name("value")
+            if name is None or value is None or name.type != "identifier" or not _text(name, source).isupper():
+                continue
+            if value.type in {"false", "number", "string", "true", "unary_expression"}:
+                literal = _condition_tree(value, source, {}, {}, {}, _Module({}, frozenset()))
+                if literal[0] == "lit":
+                    constants[_text(name, source)] = literal
+    return _Module(constants, frozenset(names))
+
+
 def _fragment(
-    file: str, source: bytes, scope: Node, scope_names: dict[Node, set[str]],
+    file: str, source: bytes, scope: Node, scope_names: dict[Node, set[str]], module: _Module,
     context: list[tuple[Node, bool]], switch: tuple[Node, Node] | None, expressions: list[Node], form: _Form,
+    decision: str,
 ) -> Fragment:
     first, last = expressions[0], expressions[-1]
-    bindings: dict[tuple[str, Node], str] = {}
+    bindings: dict[tuple[str, Node | None], str] = {}
 
     def lower(expression: Node) -> tuple | str:
         local_names, properties = _local_names(expression, source, scope_names)
-        return _condition_tree(expression, source, local_names, bindings, properties)
+        return _condition_tree(expression, source, local_names, bindings, properties, module)
 
     outer = []
     for predicate, positive in context:
@@ -89,7 +201,11 @@ def _fragment(
     terms = [lower(expression) for expression in expressions]
     condition = terms[0] if len(terms) == 1 else ("or", *terms)
     if outer:
-        condition = ("and", *outer, condition)
+        if form == "reject" and decision in {"else action", "conditional choice"}:
+            # The editable leaf has negative polarity, but the path is still required.
+            condition = ("not", ("and", *outer, ("not", condition)))
+        else:
+            condition = ("and", *outer, condition)
     if isinstance(condition, str):
         condition = ("name", condition)
     start = min(
@@ -103,8 +219,10 @@ def _fragment(
         symbol=_function_name(scope, source),
         form=form,
         tree=condition,
-        bindings=tuple((placeholder, name) for (name, _), placeholder in bindings.items()),
+        # a destructured parameter has no name of its own, so it gets no binding
+        bindings=tuple((placeholder, name) for (name, _), placeholder in bindings.items() if not name.startswith("{")),
         text=" || ".join(_text(expression, source) for expression in expressions),
+        decision=decision,
     )
 
 
@@ -434,11 +552,14 @@ def _object_properties(node: Node, path: str, source: bytes) -> Iterator[tuple[s
 
 
 def _condition_tree(
-    node: Node, source: bytes, local_names: dict[str, Node], bindings: dict[tuple[str, Node], str],
-    properties: dict[str, str], folded: frozenset[str] = frozenset(),
+    node: Node, source: bytes, local_names: dict[str, Node], bindings: dict[tuple[str, Node | None], str],
+    properties: dict[str, str], module: _Module, folded: frozenset[str] = frozenset(),
 ) -> tuple | str:
     def term(child: Node, folded: frozenset[str] = folded) -> tuple | str:
-        return _condition_tree(child, source, local_names, bindings, properties, folded)
+        return _condition_tree(child, source, local_names, bindings, properties, module, folded)
+
+    def placeholder(name: str, scope: Node | None) -> str:
+        return bindings.setdefault((name, scope), f"${len(bindings)}")
 
     def chain_base(child: Node) -> tuple | str:
         inner = _unwrap(child)
@@ -461,9 +582,17 @@ def _condition_tree(
                     tree = ("attr", tree, key)
                 return tree
         if name in local_names:
-            placeholder = bindings.setdefault((name, local_names[name]), f"${len(bindings)}")
-            return ("destructured", properties[name], placeholder) if name in properties else placeholder
-        return ("global", name)
+            if name not in properties:
+                return placeholder(name, local_names[name])
+            if (path := _PLAIN_PATH.fullmatch(properties[name])) is None:
+                return ("destructured", properties[name], placeholder(name, local_names[name]))
+            tree = placeholder("{" + path[1], local_names[name])
+            for key in path[2].split(".")[1:]:
+                tree = ("attr", tree, key)
+            return tree
+        return module.constants.get(name) or ("global", name)
+    if node.type == "this":
+        return placeholder("this", None)
     if node.type == "binary_expression":
         operator = node.child_by_field_name("operator").type
         left, right = node.child_by_field_name("left"), node.child_by_field_name("right")
@@ -501,8 +630,12 @@ def _condition_tree(
                 return (optional + "attr", obj, key)
             return (optional + "subscript", obj, term(index))
         callee = node.child_by_field_name("function")
-        function = _text(callee, source) if callee.type == "identifier" else chain_base(callee)
         arguments = node.child_by_field_name("arguments")
+        if _text(callee, source) == "Boolean" and "Boolean" not in local_names.keys() | module.names:
+            values = [child for child in arguments.named_children if not child.is_extra]
+            if len(values) == 1 and values[0].type != "spread_element":
+                return term(values[0])
+        function = _text(callee, source) if callee.type == "identifier" else chain_base(callee)
         if arguments.type == "arguments":
             return (optional + "call", function, *(term(child) for child in arguments.named_children if not child.is_extra))
         return (optional + "call", function, term(arguments))
@@ -533,12 +666,26 @@ def _const_value(name: str, scope: Node, use: Node, source: bytes) -> tuple[Node
             if target is None or value is None:
                 continue
             if target.type == "identifier" and _text(target, source) == name:
-                return value, ()
+                return None if _holds_state(value) else (value, ())
             if target.type == "object_pattern":
                 for bound, path in _object_properties(target, "", source):
                     if bound == name and "=" not in path and "[" not in path:
                         return value, tuple(path.split(".")[1:])
     return None
+
+
+def _holds_state(value: Node) -> bool:
+    inner = _unwrap(value)
+    if inner.type == "new_expression":
+        inner = inner.child_by_field_name("arguments")
+        if inner is None:
+            return True
+    elif inner.type not in {"array", "object"}:
+        return False
+    leaves = [node.type for node in walk(inner) if node.is_named and not node.named_child_count]
+    literals = {"false", "null", "number", "string_fragment", "true"}
+    # a container of literals is a constant, anything else is filled or read as an object later
+    return not literals.intersection(leaves) or not set(leaves) <= literals | {"property_identifier"}
 
 
 def _is_optional_chain(node: Node) -> bool:
