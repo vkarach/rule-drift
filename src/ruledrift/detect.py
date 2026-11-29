@@ -16,11 +16,13 @@ from __future__ import annotations
 
 import hashlib
 import re
+from difflib import SequenceMatcher
 from dataclasses import dataclass
 from itertools import permutations
 from typing import Iterable, Mapping, Sequence
 
 from . import risk as risk_mod
+from .adapters._syntax import CRITICAL
 from .hints import build_hint
 from .model import RISK_ORDER, Finding, Fragment
 from .normalize import (
@@ -328,11 +330,12 @@ def _check_aligned_pair_drift(
             # Disjoint values mean separate dispatch cases, unless enough shared terms prove a copy
             disjoint_str_eq = (
                 len(shared) < min_shared_terms
-                and e1[1] == "=="
-                and e2[1] == "=="
+                and e1[1] == e2[1]
+                and e1[1] in ("==", "!=")
                 and e1[3][0:2] == ("lit", "str")
                 and e2[3][0:2] == ("lit", "str")
                 and e1[3] != e2[3]
+                and not (shared and _likely_typo(e1[3][2], e2[3][2]))
             )
             disjoint_num_eq = (
                 e1[1] == e2[1]
@@ -449,6 +452,47 @@ def _named_leaves(c: _EquivClass) -> frozenset[str]:
     return frozenset(n for n in found if n.isidentifier()) - _RECEIVERS
 
 
+_CONNECTIVES = frozenset({"and", "or", "not"})
+_OPERATOR_SLOT = frozenset({"cmp", "predicate"})  # node[1] is an operator such as ">"
+
+
+def _anchor_keys(tree: tuple) -> frozenset | None:
+    keys: set = set()
+    pending = [tree]
+    while pending:
+        node = pending.pop()
+        if isinstance(node, tuple) and node and node[0] in _CONNECTIVES:
+            pending.extend(node[1:])
+            continue
+        if not isinstance(node, tuple) or not has_domain_anchor(node):
+            return None
+        # an atom is keyed by its names; literals count only for an atom without any name
+        names, literals = set(), set()
+        inner = [node]
+        while inner:
+            part = inner.pop()
+            if part[:1] == ("lit",):
+                literals.add(repr(part))
+                continue
+            start = 2 if part and part[0] in _OPERATOR_SLOT else 1
+            for element in part[start:]:
+                if isinstance(element, tuple):
+                    inner.append(element)
+                elif not (isinstance(element, str) and element.startswith("$")):
+                    names.add(repr(element))
+        keys |= names or literals
+    return frozenset(keys)
+
+
+def _likely_typo(first: str, second: str) -> bool:
+    if min(len(first), len(second)) < 5:
+        return False
+    letters = [re.sub(r"\d", "", text) for text in (first, second)]
+    if letters[0] == letters[1]:  # "item1" vs "item2" are numbered cases
+        return False
+    return SequenceMatcher(None, first, second).ratio() >= 0.85
+
+
 def _pair_drift(
     c1: _EquivClass,
     c2: _EquivClass,
@@ -524,6 +568,19 @@ def _stable_finding_id(group_keys: Iterable[str]) -> str:
     return hashlib.sha256(payload).hexdigest()[:12]
 
 
+def _rule_sites(items: Iterable[_NormItem]) -> list[_NormItem]:
+    def home(item: _NormItem) -> tuple[str, str]:
+        return item.fragment.loc.file, item.fragment.symbol
+
+    items = list(items)
+    stated = {home(m) for m in items if m.fragment.decision != "loop"}
+    # a loop condition is a copy only of a rule stated in another function
+    kept = [m for m in items if m.fragment.decision != "loop" or stated - {home(m)}]
+    # sibling asserts differ only in local names, which normalization erases
+    asserts = {home(m): m for m in kept if m.fragment.decision == "assert"}
+    return [m for m in kept if m.fragment.decision != "assert" or asserts[home(m)] is m]
+
+
 def _built_on_each_other(left: _EquivClass, right: _EquivClass) -> bool:
     def covers(outer: Fragment, inner: Fragment) -> bool:
         return outer.loc.start_line <= inner.loc.start_line and inner.loc.end_line <= outer.loc.end_line
@@ -551,17 +608,22 @@ def detect(
     # copied rule that lost a term (`if (!o.ready) return false;` next to two full copies).
     partial: set[Fragment] = set()
     for frag in fragments:
-        norm_tree, names = normalize_with_names(frag)
-        if not norm_tree:
-            continue
-        if count_terms(norm_tree) < min_terms:
-            if frag.form != "reject" or count_terms(norm_tree) != min_terms - 1:
+        try:
+            norm_tree, names = normalize_with_names(frag)
+            if not norm_tree:
                 continue
-            partial.add(frag)
-        if not has_domain_anchor(norm_tree):
+            if count_terms(norm_tree) < min_terms:
+                if frag.form != "reject" or count_terms(norm_tree) != min_terms - 1:
+                    continue
+                partial.add(frag)
+            if not has_domain_anchor(norm_tree):
+                continue
+            canonical = render_tree(norm_tree)
+            sem_fp = semantic_fingerprint(norm_tree)
+        except RecursionError:
+            if notes is not None:
+                notes.append(f"{CRITICAL}{frag.loc.file}:{frag.loc.start_line}: condition nested too deeply, not analysed")
             continue
-        canonical = render_tree(norm_tree)
-        sem_fp = semantic_fingerprint(norm_tree)
         # Skip vacuous tautologies/contradictions (0 essential atoms)
         if sem_fp is not None and len(sem_fp.essential_atoms) == 0:
             continue
@@ -593,7 +655,9 @@ def detect(
     for lang, gkey in sorted(by_key):
         # an exit chain can mean the same as its last exit, which is one site and not two
         sites = {(m.fragment.loc, m.fragment.span): m for m in by_key[(lang, gkey)]}
-        members = tuple(sorted(sites.values(), key=lambda m: _frag_sort_key(m.fragment)))
+        members = tuple(sorted(_rule_sites(sites.values()), key=lambda m: _frag_sort_key(m.fragment)))
+        if not members:
+            continue
         # Pick the shortest canonical tree as clean representative (e.g. flat over expanded)
         rep = min(members, key=lambda m: (len(m.canonical), m.canonical))
         classes.append(
@@ -620,6 +684,7 @@ def detect(
     weak = [all(m.fragment in partial for m in c.members) for c in classes]
     leaves = [_named_leaves(c) for c in classes]
     attached: set[int] = set()
+    anchors = [_anchor_keys(c.tree) for c in classes]
     uf = _UnionFind(len(classes))
     edge_diffs: dict[tuple[int, int], tuple[str, str | tuple, str | None]] = {}
     weak_edges: set[tuple[int, int]] = set()
@@ -630,6 +695,10 @@ def detect(
                 continue
             left, right = classes[i], classes[j]
             shared_history = bool(prior_groups and prior_groups[i] & prior_groups[j])
+            # every drift kind needs a shared term, so trees naming nothing in common are skipped
+            unrelated = anchors[i] is not None and anchors[j] is not None and anchors[i].isdisjoint(anchors[j])
+            if unrelated and not shared_history:
+                continue
             # Different branches of one function are not copies of one rule: they share the
             # enclosing if, and the author sees them side by side.
             if not shared_history and len(homes[i] | homes[j]) == 1 and next(iter(homes[i]))[1]:

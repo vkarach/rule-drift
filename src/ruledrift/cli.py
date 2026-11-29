@@ -63,7 +63,7 @@ def main(argv: list[str] | None = None) -> int:
         if cache and args.verbose:  # after the report, so the verdict stays the first line in a terminal
             sys.stdout.flush()
             print(f"cache: {cache.reused} files reused, {cache.parsed} parsed", file=sys.stderr)
-        return 2 if report.unreadable else risk.exit_code(report.risk, cfg.fail_on)
+        return 2 if report.incomplete else risk.exit_code(report.risk, cfg.fail_on)
     except Exception as exc:  # exit code 2 = tool error
         sys.stderr.write(not_checked(str(exc), use_color(sys.stderr)))
         return 2
@@ -87,7 +87,7 @@ def _compare(args: argparse.Namespace) -> int:
             digest = repro.verify(to_json(report).encode("utf-8"), [str(path), "--no-cache"])
             text += f"reproducible: {name} report.json sha256 {digest}\n"
     sys.stdout.write(text)
-    return 2 if any(r.unreadable for r in reports) else 0
+    return 2 if any(r.incomplete for r in reports) else 0
 
 
 def _write_utf8(*streams) -> None:

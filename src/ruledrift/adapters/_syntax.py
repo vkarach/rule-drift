@@ -13,6 +13,29 @@ def walk(root: Node, *, stop_at: frozenset[str] = frozenset()) -> Iterator[Node]
             pending.extend(reversed(node.named_children))
 
 
+MAX_NEGATIONS = 10
+CRITICAL = "critical: "
+
+
+def negation_run(nodes: list[Node], is_negation: Callable[[Node], Node | None]) -> int:
+    longest = 0
+    for root in nodes:
+        for node in walk(root):
+            if is_negation(node) is None:
+                continue
+            outer = node.parent
+            while outer is not None and outer.type == "parenthesized_expression":
+                outer = outer.parent
+            if outer is not None and is_negation(outer) is not None:
+                continue  # counted from the outermost negation of the run
+            run, current = 0, node
+            while current is not None and (operand := is_negation(current)) is not None:
+                run += 1
+                current = unwrap_parentheses(operand)
+            longest = max(longest, run)
+    return longest
+
+
 def unwrap_parentheses(node: Node) -> Node:
     while node.type == "parenthesized_expression":
         inner = next((child for child in node.named_children if not child.is_extra), None)

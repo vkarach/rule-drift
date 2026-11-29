@@ -11,6 +11,8 @@ def report_dict(report: Report) -> dict:
         del data["coverage"]
     if not report.analysis_notes:
         del data["analysis_notes"]
+    if not report.critical:
+        del data["critical"]
     for finding in data["findings"]:
         for location in finding["locations"]:
             if not location["decision"]:

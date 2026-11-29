@@ -78,6 +78,8 @@ def verdict(report: Report, fail_on: str) -> tuple[str, str]:
     judged, _ = split(report)
     if count := len(report.unreadable):  # an incomplete check is never a pass
         return "INCOMPLETE CHECK", f"not a pass: {_plural(count, 'path')} could not be read"
+    if count := len(report.critical):
+        return "INCOMPLETE CHECK", f"not a pass: {_plural(count, 'condition')} could not be analysed"
     if RISK_ORDER[report.risk] >= RISK_ORDER[fail_on]:
         return "BLOCKED", _plural(len(judged), 'problem')
     if judged:
@@ -107,7 +109,14 @@ def to_text(report: Report, fail_on: str = "MEDIUM", color: bool = False,
         for f in older:
             note = "ignored" if f.ignored else "not touched by this patch"
             lines.append(_paint(f"   {f.rule} · {f.risk}  {_where(f)}  ({note})", "dim", color))
-    lines[1:1] = [f"  cannot read: {path}" for path in report.unreadable]
+    lines[1:1] = [f"  cannot read: {path}" for path in report.unreadable] + [
+        _paint(f"  critical: {entry}", "red", color) for entry in report.critical]
+    if report.coverage:
+        lines.append("  coverage: files read={files_read}, predicates extracted={extracted}, "
+                     "eligible={eligible}".format(**report.coverage))
+    lines.extend(f"  analysis limit: {note}" for note in report.analysis_notes[:10])
+    if len(report.analysis_notes) > 10:
+        lines.append(f"  all {len(report.analysis_notes)} analysis notes are in report.json")
     if report.skipped:
         lines += ["", "Partially parsed (syntax errors): " + ", ".join(report.skipped)]
     if report.experiment:
