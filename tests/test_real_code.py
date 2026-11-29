@@ -18,7 +18,7 @@ import real_code  # noqa: E402
 # measured on this branch: 72.3% with the metrics group (coverage, crapper), 79.6% without it
 MIN_PRECISION = 0.70
 # true findings the labels know but the tool no longer reports (while loops, `return value`, ...)
-MAX_MISSING_TRUE = 11
+MAX_MISSING_TRUE = 12  # one more once a value-returning function under an if no longer counts as a rule
 
 
 def test_real_code_findings_match_their_labels():
