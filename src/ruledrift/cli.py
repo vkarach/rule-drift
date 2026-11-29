@@ -184,14 +184,35 @@ def _fix(args: argparse.Namespace) -> int:
             print(f"   try {n}: {step.verdict} · tests {step.tests}{wrote}")
     answers = len(asked)
     count = f"{result.problems} problem{'s' * (result.problems != 1)}, {answers} {'try' if answers == 1 else 'tries'}"
+    partial = bool(result.opinions) and result.reason.startswith("the AI did not fix")
     print()
-    if not result.fixed:
+    if result.fixed:
+        print(setup.green("✓ FIXED") + f" — {count}")
+    elif partial:
+        print(setup.yellow("? NOT FIXED") + f" — {count}: {who} did not fix {len(result.opinions)}")
+    else:
         loop.undo(root, result.saved)
         print(setup.red("✗ NOT FIXED") + f" — {count}: {result.reason}")
         print("   files    back as they were")
         print("   next     another AI: ruledrift config · more tries: ruledrift fix --tries 5")
         return 1
-    print(setup.green("✓ FIXED") + f" — {count}")
+    for opinion in result.opinions:
+        where = ", ".join(f"{c.loc.file}:{c.loc.start_line}" for c in opinion.finding.locations)
+        print()
+        if opinion.kind == "NOT A PROBLEM":
+            print(setup.yellow(f"   ? {who} thinks this is not a problem") + f"  [{opinion.finding.rule}]")
+            print(f"     where    {where}")
+            print(f"     why      {opinion.why}")
+            print(f'     if so    add to ruledrift.toml: ignore = ["{opinion.finding.id}"]   (you decide, not the AI)')
+        else:
+            print(setup.red(f"   ✗ {who} cannot fix this") + f"  [{opinion.finding.rule}]")
+            print(f"     where    {where}")
+            print(f"     why      {opinion.why}")
+            print("     next     fix it by hand, then: ruledrift check")
+    if partial and not result.changed:
+        return 1
+    if partial:
+        print()
     if not result.changed:
         return 0
     diff_path = (root / loop.OUT / loop.HTML).resolve()
@@ -214,7 +235,7 @@ def _fix(args: argparse.Namespace) -> int:
     else:
         loop.undo(root, result.saved)
         print("undone · files are as before" + ("" if sys.stdin.isatty() else " · keep a fix with --apply"))
-    return 0
+    return 0 if result.fixed else 1
 
 
 def _write_utf8(*streams) -> None:

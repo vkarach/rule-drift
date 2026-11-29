@@ -33,8 +33,15 @@ the behaviour the tests expect. Answer ONLY with whole files, each exactly in th
 === FILE: relative/path.ext ===
 <full file content>
 === END ===
-You may add one new file for the shared function. No explanations."""
+You may add one new file for the shared function. No explanations.
 
+Two other answers are allowed, alone on the first line and with one short sentence why:
+NOT A PROBLEM: <why>   when these are not copies of one rule, or they differ on purpose
+CANNOT FIX: <why>      when a safe fix needs a decision a person has to make
+Do not use them to avoid work: a real drift must be fixed.
+Write the reason in English, whatever other instructions you have."""
+
+_OPINION = re.compile(r"^\W*(NOT A PROBLEM|CANNOT FIX)\W*:\s*(.+)", re.I)
 _BLOCK = re.compile(r"=== FILE: (\S+) ===\n(.*?)\n=== END ===", re.S)
 _FENCE = re.compile(r"^```[\w-]*\n|\n```$")
 
@@ -56,6 +63,14 @@ class Result:
     scope: str = ""  # which problems were fixed, for the console
     saved: dict[str, str | None] = field(default_factory=dict)  # originals, for undo
     problems: int = 0  # how many problems this run set out to fix
+    opinions: list["Opinion"] = field(default_factory=list)  # problems the model would not fix
+
+
+@dataclass(frozen=True)
+class Opinion:
+    kind: str  # NOT A PROBLEM | CANNOT FIX
+    why: str
+    finding: Finding
 
 
 def _blocking(f: Finding, fail_on: str) -> bool:
@@ -79,6 +94,7 @@ def repair(root: Path, cfg: Config, ask: Callable[[str, str], str], tries: int =
     scope = (f"{len(new)} problem(s) from your changes since {base}" if new
              else f"all {len(blocking)} problem(s) in the project")
     saved: dict[str, str | None] = {}
+    declined: dict[str, Opinion] = {}
     tests_before, _ = _tests(test_command, root) if targets else ("not run", "")
     steps: list[Step] = []
     seen: list[frozenset[str]] = []
@@ -89,7 +105,7 @@ def repair(root: Path, cfg: Config, ask: Callable[[str, str], str], tries: int =
         for attempt in range(rounds + 1):
             report = pipeline.run(root, cfg) if attempt else original
             problems = sorted((f for f in report.findings if _blocking(f, cfg.fail_on)
-                               and (f.id in targets or f.id not in known)),
+                               and (f.id in targets or f.id not in known) and f.id not in declined),
                               key=lambda f: -RISK_ORDER[f.risk])
             tests, failure = (_tests(test_command, root) if attempt else (tests_before, "")) if targets else ("not run", "")
             state = "BLOCKED" if problems or report.unreadable else "PASSED"
@@ -98,7 +114,8 @@ def repair(root: Path, cfg: Config, ask: Callable[[str, str], str], tries: int =
                 reason = "some files cannot be read; tell a person"
                 break
             if not problems and (tests != "FAIL" or tests_before == "FAIL"):
-                reason = ("nothing to fix" if attempt == 0 else
+                reason = ("nothing to fix" if attempt == 0 and not declined else
+                          f"the AI did not fix {len(declined)} problem(s)" if declined else
                           "passed" if tests != "FAIL" else "passed; the tests were failing before too")
                 break
             ids = frozenset(f.id for f in problems)
@@ -118,6 +135,10 @@ def repair(root: Path, cfg: Config, ask: Callable[[str, str], str], tries: int =
                       + "Files:\n" + "\n".join(f"=== FILE: {n} ===\n{(root / n).read_text(encoding='utf-8')}\n=== END ==="
                                                for n in files if (root / n).is_file()))
             answer = ask(SYSTEM, prompt)
+            opinion = _OPINION.match(answer.strip())
+            if opinion and focus and not _BLOCK.search(answer):  # the model says why, the person decides
+                declined[focus[0].id] = Opinion(opinion[1].upper(), opinion[2].strip().splitlines()[0], focus[0])
+                continue
             steps[-1].wrote = _write(answer, root, saved)
             history = f"Your previous answer changed: {', '.join(steps[-1].wrote) or 'nothing'}.\n"
     except BaseException:
@@ -135,7 +156,7 @@ def repair(root: Path, cfg: Config, ask: Callable[[str, str], str], tries: int =
         (out / HTML).write_text(html_diff.render({n: (saved[n], t) for n, t in changed.items()},
                                                  f"ruledrift fix · {root.resolve().name}"), encoding="utf-8")
     ok = reason.startswith(("passed", "nothing"))
-    return Result(ok, reason, steps, diff, changed, scope, saved, len(targets))
+    return Result(ok, reason, steps, diff, changed, scope, saved, len(targets), list(declined.values()))
 
 
 def undo(root: Path, saved: dict[str, str | None] | None = None) -> list[str]:

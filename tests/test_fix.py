@@ -261,3 +261,32 @@ def test_two_commands_in_a_row_get_a_hint(capsys):
     assert cli.main(["fix", "check", "."]) == 2
     err = capsys.readouterr().err
     assert "ruledrift check ." in err and "ruledrift fix ." in err
+
+
+def test_the_model_may_say_not_a_problem_and_nothing_changes(project, tmp_path, monkeypatch, capsys):
+    before = (project / "loans.py").read_text()
+    result = loop.repair(project, load(project),
+                         lambda s, p: "NOT A PROBLEM: the branch check is stricter on purpose.")
+    assert not result.fixed and result.changed == {} and (project / "loans.py").read_text() == before
+    [opinion] = result.opinions
+    assert opinion.kind == "NOT A PROBLEM" and opinion.why == "the branch check is stricter on purpose."
+    monkeypatch.setenv("RULEDRIFT_FIX_CONFIG", str(tmp_path / "none.toml"))
+    monkeypatch.setattr(providers, "get", lambda spec, keys=None: lambda s, p: "CANNOT FIX: ask the product owner")
+    assert cli.main(["fix", str(project), "--provider", "claude-cli"]) == 1
+    out = capsys.readouterr().out
+    assert "cannot fix this" in out and "ask the product owner" in out and "fix it by hand" in out
+
+
+def test_a_declined_problem_does_not_stop_the_others(project):
+    (project / "other.py").write_text(_other_rule())
+
+    def answer(system, prompt):
+        if "loans.py" in prompt.split("Files:")[1]:
+            return "NOT A PROBLEM: different products"
+        return _answer(SHARED.replace("_can_apply", "_can_join").replace("age", "score")
+                       .replace("income", "points").replace("blacklisted", "banned")
+                       .replace("web_can_apply", "web_can_join").replace("mobile_can_apply", "mobile_can_join")
+                       .replace("branch_can_apply", "branch_can_join"), "other.py")
+    result = loop.repair(project, load(project), answer)
+    assert [o.finding.locations[0].loc.file for o in result.opinions] == ["loans.py"]
+    assert set(result.changed) == {"other.py"} and result.reason == "the AI did not fix 1 problem(s)"

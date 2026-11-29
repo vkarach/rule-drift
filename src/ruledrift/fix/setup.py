@@ -33,6 +33,10 @@ def red(text: str) -> str:
     return _paint(text, "red", use_color())
 
 
+def yellow(text: str) -> str:
+    return _paint(text, "yellow", use_color())
+
+
 def link(path, text: str | None = None) -> str:
     """A clickable path (OSC 8): Ctrl+click opens it in kitty, ghostty, foot, wezterm, alacritty."""
     from pathlib import Path

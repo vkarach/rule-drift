@@ -197,6 +197,9 @@ no means every file goes back. With `apply = yes` (or `--apply`) it keeps them w
 A failed run, an error or Ctrl+C always puts every file back; `ruledrift fix --undo` undoes the
 last kept fix. It stops after `--tries` answers per problem (3) or when the same problem comes back.
 The model cannot change `ruledrift.toml` or anything that is not a source file.
+The model may also answer `NOT A PROBLEM: why` (the copies differ on purpose) or `CANNOT FIX: why`
+(a person has to decide). Then nothing is changed and the console shows the reason; to accept a
+finding, a person adds its id to `ignore` in `ruledrift.toml`. The model never does that itself.
 pytest commands run through `uv run --with pytest`, so pytest does not have to be installed.
 
 | `--provider` | How it signs in |
