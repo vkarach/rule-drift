@@ -51,7 +51,7 @@ def test_second_run_parses_nothing_and_writes_the_same_report(project, parsed, c
     assert parsed == ["a.py", "b.py"]
     parsed.clear()
     capsys.readouterr()
-    assert check(project) == first
+    assert check(project, "--verbose") == first
     assert parsed == []
     assert "cache: 2 files reused, 0 parsed" in capsys.readouterr().err
     assert json.loads(first)["skipped"] == ["b.py"]

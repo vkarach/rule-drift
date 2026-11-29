@@ -51,6 +51,14 @@ def test_older_and_ignored_findings_are_listed_apart_from_the_verdict():
     assert "base aaaaaaaaaaaa" in tail
 
 
+def test_details_only_with_verbose():
+    report = _report()
+    assert to_text(report) == "✓ PASSED — no problems found\n\nruledrift 0.1.0 · input 111111111111\n"
+    out = to_text(report, details=[("files", "2 (python 2)"), ("loops", "3")])
+    assert "details" in out and "files      2 (python 2)" in out and "loops      3" in out
+    assert "ruledrift 0.1.0 · input 111111111111" in out
+
+
 def test_color_only_when_asked():
     report = _report(DUPLICATE, risk="MEDIUM")
     assert "\033[" not in to_text(report)

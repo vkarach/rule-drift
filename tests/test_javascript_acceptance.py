@@ -111,11 +111,11 @@ def test_javascript_cache_reuses_unchanged_files_and_matches_fresh_report(tmp_pa
 
     first = check(tmp_path, out)
     capsys.readouterr()
-    assert check(tmp_path, out) == first
+    assert check(tmp_path, out, "-v") == first
     assert "cache: 2 files reused, 0 parsed" in capsys.readouterr().err
 
     changed.write_text(RULE.replace("!order.hold", "!order.hold && order.label"), encoding="utf-8")
-    cached = check(tmp_path, out)
+    cached = check(tmp_path, out, "-v")
     assert "cache: 1 files reused, 1 parsed" in capsys.readouterr().err
     assert check(tmp_path, out, "--no-cache") == cached
 

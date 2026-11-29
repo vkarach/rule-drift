@@ -91,7 +91,9 @@ _LOOK = {"BLOCKED": ("✗ BLOCKED", "red", " — "), "PASSED": ("✓ PASSED", "g
          "INCOMPLETE CHECK": ("INCOMPLETE CHECK", "yellow", ", ")}
 
 
-def to_text(report: Report, fail_on: str = "MEDIUM", color: bool = False) -> str:
+def to_text(report: Report, fail_on: str = "MEDIUM", color: bool = False,
+            details: list[tuple[str, str]] | None = None) -> str:
+    """Verdict and problems; `details` (code statistics, from --verbose) adds the bookkeeping lines."""
     judged, older = split(report)
     state, detail = verdict(report, fail_on)
     label, style, sep = _LOOK[state]
@@ -106,23 +108,31 @@ def to_text(report: Report, fail_on: str = "MEDIUM", color: bool = False) -> str
             note = "ignored" if f.ignored else "not touched by this patch"
             lines.append(_paint(f"   {f.rule} · {f.risk}  {_where(f)}  ({note})", "dim", color))
     lines[1:1] = [f"  cannot read: {path}" for path in report.unreadable]
-    if report.coverage:
-        lines.append("  coverage: files read={files_read}, predicates extracted={extracted}, "
-                     "eligible={eligible}".format(**report.coverage))
-    lines.extend(f"  analysis limit: {note}" for note in report.analysis_notes[:10])
-    if len(report.analysis_notes) > 10:
-        lines.append(f"  all {len(report.analysis_notes)} analysis notes are in report.json")
     if report.skipped:
         lines += ["", "Partially parsed (syntax errors): " + ", ".join(report.skipped)]
     if report.experiment:
         lines += [""] + experiment_lines(report.experiment)
 
+    if details is not None:
+        lines += [""] + _details(report, details, color)
     footer = [f"ruledrift {report.tool_version}"]
     if report.base:
         footer.append(f"base {report.base[:12]}")
-    footer.append(f"input {report.input_hash[:12]}")
+    footer.append(f"input {report.input_hash[:12]}")  # the run id: same input, same verdict
     lines += ["", _paint(" · ".join(footer), "dim", color)]
     return "\n".join(lines) + "\n"
+
+
+def _details(report: Report, stats: list[tuple[str, str]], color: bool) -> list[str]:
+    """--verbose: what was read, what could be compared and where the analysis stopped."""
+    lines = [_paint("details", "dim", color)]
+    for label, value in stats:
+        lines += _row(label, value, color)
+    if report.coverage:
+        lines += _row("conditions", "{extracted} found, {eligible} compared".format(**report.coverage), color)
+    for i, note in enumerate(report.analysis_notes):
+        lines += _row("limits" if i == 0 else "", note, color)
+    return lines
 
 
 def experiment_lines(e) -> list[str]:

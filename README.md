@@ -115,7 +115,7 @@ gives a concrete input on which the copies disagree:
 ## Commands
 
 ```
-ruledrift check <path> [--base <rev>] [--format text|agent] [--experiment] [--verify-repro] [--no-cache] [--config <file>] [--out <dir>]
+ruledrift check <path> [--base <rev>] [--format text|agent] [-v] [--experiment] [--verify-repro] [--no-cache] [--config <file>] [--out <dir>]
 ruledrift compare <path_a> <path_b> [--verify-repro] [--out <dir>]
 ```
 
@@ -126,6 +126,7 @@ ruledrift compare <path_a> <path_b> [--verify-repro] [--out <dir>]
 | `--experiment` | apply a new requirement from `experiment.toml` to one copy, then to every copy, in a temporary copy of the project, and run the probes: shows which paths one edit misses |
 | `--verify-repro` | run a second time in a fresh process, compare `report.json` byte by byte and print its SHA-256 |
 | `--no-cache` | parse every file again (by default unchanged files are reused) |
+| `-v`, `--verbose` | add code statistics (files, lines, functions, classes, loops, branches, variables, calls), conditions found and compared, analysis limits and cache use |
 | `--out` | folder for the reports, default `ruledrift-out` |
 
 Files written to `--out`:
