@@ -37,11 +37,10 @@ BLOCKED = {
     "range_comparisons": "RD002",
     "range_comparisons_js": "RD002",
     "opposite_conditions": "RD002",
+    "switch_copies_js": "RD001",
 }
 PASSED = ["patch_a", "patch_a_js", "telecom_roaming/patch_a"]
-LIMITATIONS = {
-    "switch_copies_js": "a reject guard inside a switch case is not matched with a flat copy",
-}
+LIMITATIONS: dict[str, str] = {}
 
 
 def _check(folder: Path, out: Path) -> tuple[int, dict]:

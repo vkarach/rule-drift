@@ -50,7 +50,8 @@ def extract(file: str, tree: Tree, source: bytes, notes: list[str] | None = None
         scope = node if node.type == "lambda" else _enclosing_function(node)
         if scope is None:
             continue
-        symbol = _lambda_symbol(scope, source) if scope.type == "lambda" else _text(scope.child_by_field_name("name"), source)
+        symbol = (_lambda_symbol(scope, source) if scope.type == "lambda"
+                  else _class_prefix(scope, source) + _text(scope.child_by_field_name("name"), source))
         context = [] if node == scope else if_context(node, scope)
         if context is None:
             continue
@@ -138,6 +139,10 @@ def _branch_predicates(node: Node, source: bytes, grouped_guards: set[Node], not
                 member = callee.child_by_field_name("attribute")
                 decision = "call " + _text(member or callee, source)
             return [([condition], "accept", decision)]
+        if statement.type == "continue_statement" and statement is statements[-1]:
+            # `if not ok: continue` skips the item: a reject guard of the rule the loop applies
+            note(node, "only the current iteration is modeled")
+            return [([condition], "reject", "")]
         if statement.type in {"break_statement", "continue_statement"}:
             note(node, "only the current iteration is modeled")
             return [([condition], "accept", statement.type.removesuffix("_statement"))]
@@ -290,6 +295,16 @@ def _enclosing_function(node: Node) -> Node | None:
             break
         parent = parent.parent
     return None
+
+
+def _class_prefix(function: Node, source: bytes) -> str:
+    """`Portal.` for a method, so same-named methods of different classes are different homes."""
+    parent = function.parent
+    while parent is not None and parent.type in {"block", "decorated_definition"}:
+        if parent.type == "block" and parent.parent is not None and parent.parent.type == "class_definition":
+            return _text(parent.parent.child_by_field_name("name"), source) + "."
+        parent = parent.parent
+    return ""
 
 
 def _lambda_symbol(node: Node, source: bytes) -> str:

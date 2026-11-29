@@ -39,6 +39,7 @@ def extract(file: str, tree: Tree, source: bytes, notes: list[str] | None = None
         form: Literal["accept", "reject"] = "accept"
         context = []
         switch = None
+        accepted_case = False
         if node.type == "if_statement":
             context = if_context(node, scope)
             if context is None:
@@ -53,6 +54,8 @@ def extract(file: str, tree: Tree, source: bytes, notes: list[str] | None = None
                 continue
             expressions, outcome = group
             form = "accept" if outcome == "true" else "reject"
+            # `case X: if (bad) return false; return true;` accepts exactly when X holds and no guard fires.
+            accepted_case = switch is not None and outcome == "false" and _returns_true_next(expressions[-1])
         else:
             expression = node.child_by_field_name("body") if node.type == "arrow_function" else _first_child(node)
             if expression is None or expression.has_error or not _is_condition(_unwrap(expression)):
@@ -75,6 +78,8 @@ def extract(file: str, tree: Tree, source: bytes, notes: list[str] | None = None
             outer.append(("cmp", "==", lower(selector), lower(value)))
         terms = [lower(expression) for expression in expressions]
         condition = terms[0] if len(terms) == 1 else ("or", *terms)
+        if accepted_case:
+            form, condition = "accept", ("not", condition)
         if outer:
             condition = ("and", *outer, condition)
         if isinstance(condition, str):
@@ -87,7 +92,7 @@ def extract(file: str, tree: Tree, source: bytes, notes: list[str] | None = None
             language="javascript",
             loc=Location(file, start.start_point.row + 1, last.end_point.row + 1),
             span=(last.start_byte, last.end_byte),
-            symbol=_function_name(scope, source),
+            symbol=_class_prefix(scope, source) + _function_name(scope, source),
             form=form,
             tree=condition,
             bindings=tuple((placeholder, name) for (name, _), placeholder in bindings.items()),
@@ -118,6 +123,8 @@ def _guard(node: Node, source: bytes) -> tuple[Node, str | tuple] | None:
         if not statements:
             return None
         *preceding, statement = statements
+    if statement.type == "continue_statement" and not preceding and statement.child_by_field_name("label") is None:
+        return condition, "false"  # `if (!ok) continue;` skips the item: a reject guard, like `return false`
     value = _first_child(statement)
     if value is None:
         return None
@@ -133,6 +140,14 @@ def _guard(node: Node, source: bytes) -> tuple[Node, str | tuple] | None:
     if statement.type == "throw_statement":
         return condition, syntax_tokens(value, source)
     return None
+
+
+def _returns_true_next(condition: Node) -> bool:
+    statement = condition.parent.parent.next_named_sibling  # condition -> (header) -> if_statement
+    while statement is not None and statement.is_extra:
+        statement = statement.next_named_sibling
+    value = _first_child(statement) if statement is not None and statement.type == "return_statement" else None
+    return value is not None and _unwrap(value).type == "true"
 
 
 def _switch_context(node: Node, scope: Node, source: bytes) -> tuple[Node, Node] | Literal[False] | None:
@@ -204,6 +219,16 @@ def _enclosing_function(node: Node) -> Node | None:
             return scope
         scope = scope.parent
     return None
+
+
+def _class_prefix(scope: Node, source: bytes) -> str:
+    """`Portal.` for a class method, so same-named methods of different classes are different homes."""
+    body = scope.parent
+    if scope.type == "method_definition" and body is not None and body.type == "class_body":
+        name = body.parent.child_by_field_name("name") if body.parent is not None else None
+        if name is not None:
+            return _text(name, source) + "."
+    return ""
 
 
 def _function_name(scope: Node, source: bytes) -> str:
