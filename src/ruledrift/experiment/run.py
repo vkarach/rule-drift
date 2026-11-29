@@ -40,7 +40,7 @@ def _steps(
     sources = {c.loc.file: _read(copy, c.loc.file) for c in group}
     one = patch_files(sources, [target], spec.attribute)
     every = patch_files(sources, group, spec.attribute)
-    _check_syntax({c.loc.file: c.language for c in group}, sources, one.patched_files, every.patched_files)
+    _check_syntax(sources, one.patched_files, every.patched_files)
 
     def tests() -> RunResult:
         return run(spec.test_command, copy, spec.timeout, passed)
@@ -108,9 +108,9 @@ def _read(copy: Path, file: str) -> str:
         raise _Stop(f"file is not UTF-8: {file}") from None
 
 
-def _check_syntax(languages: dict[str, str], sources: dict[str, str], *patched: dict[str, str]) -> None:
+def _check_syntax(sources: dict[str, str], *patched: dict[str, str]) -> None:
     def broken(file: str, text: str) -> bool:
-        return parse(languages[file], text.encode("utf-8")).root_node.has_error
+        return parse(EXTENSIONS[Path(file).suffix], text.encode("utf-8")).root_node.has_error
 
     for files in patched:
         for file, text in files.items():

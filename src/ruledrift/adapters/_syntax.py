@@ -17,6 +17,13 @@ MAX_NEGATIONS = 10
 CRITICAL = "critical: "
 
 
+# index of the wrapped expression among the named children
+_WRAPPERS = {
+    "parenthesized_expression": 0, "as_expression": 0, "satisfies_expression": 0,
+    "type_assertion": -1,
+}
+
+
 def negation_run(nodes: list[Node], is_negation: Callable[[Node], Node | None]) -> int:
     longest = 0
     for root in nodes:
@@ -37,8 +44,9 @@ def negation_run(nodes: list[Node], is_negation: Callable[[Node], Node | None]) 
 
 
 def unwrap_parentheses(node: Node) -> Node:
-    while node.type == "parenthesized_expression":
-        inner = next((child for child in node.named_children if not child.is_extra), None)
+    while node.type in _WRAPPERS:
+        children = [child for child in node.named_children if not child.is_extra]
+        inner = next(iter(children[_WRAPPERS[node.type]:]), None)
         if inner is None:
             break
         node = inner

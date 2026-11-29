@@ -19,6 +19,7 @@ _FUNCTIONS = frozenset({
 _CHAIN_NODES = {"call_expression", "member_expression", "subscript_expression"}
 _CONDITION_NODES = _CHAIN_NODES | {"identifier"}
 _PATTERNS = {"array_pattern", "formal_parameters", "object_pattern", "rest_pattern"}
+_TYPED_PARAMETERS = frozenset({"required_parameter", "optional_parameter"})
 _LOGICAL = {"&&": "and", "||": "or"}
 _COMPARISONS = {"===": "==", "!==": "!=", "<": "<", "<=": "<=", ">": ">", ">=": ">="}
 _PREDICATES = {"==", "!=", "in", "instanceof"}
@@ -508,6 +509,8 @@ def _bound_names(node: Node | None, source: bytes) -> Iterator[str]:
         return
     if node.type in {"identifier", "shorthand_property_identifier_pattern"}:
         yield _text(node, source)
+    elif node.type in _TYPED_PARAMETERS:
+        yield from _bound_names(node.child_by_field_name("pattern"), source)
     elif node.type in {"assignment_pattern", "object_assignment_pattern"}:
         yield from _bound_names(node.child_by_field_name("left"), source)
     elif node.type == "pair_pattern":
@@ -524,11 +527,12 @@ def _parameter_properties(scope: Node, source: bytes) -> dict[str, str]:
         return properties
     for index, parameter in enumerate(child for child in parameters.named_children if not child.is_extra):
         path = f"parameter[{index}]"
-        if parameter.type == "assignment_pattern":
-            default = parameter.child_by_field_name("right")
+        if parameter.type == "assignment_pattern" or parameter.type in _TYPED_PARAMETERS:
+            typed = parameter.type in _TYPED_PARAMETERS
+            default = parameter.child_by_field_name("value" if typed else "right")
             if default is not None:
                 path += f"={syntax_tokens(default, source)!r}"
-            parameter = parameter.child_by_field_name("left")
+            parameter = parameter.child_by_field_name("pattern" if typed else "left")
         if parameter is not None:
             properties.update(_object_properties(parameter, path, source))
     return properties

@@ -222,7 +222,7 @@ The odd inputs are created in a temporary folder. Exit 0 means all 58 cases beha
 
 ## How it works
 
-1. tree-sitter parses Python and JavaScript; a file with a syntax error is still analysed where possible.
+1. tree-sitter parses Python, JavaScript and TypeScript; a file with a syntax error is still analysed where possible.
 2. The adapters extract predicates from supported returns, lambdas, arrow functions and guards.
    In Python they also follow action branches, comprehension filters, returned predicate fields,
    `if`/`elif` guard chains, `assert` and `while`. A `while` condition counts only as a copy of a
@@ -238,7 +238,8 @@ The odd inputs are created in a temporary folder. Exit 0 means all 58 cases beha
 
 ## Limitations
 
-- Python and JavaScript only (`.py`, `.js`, `.mjs`, `.cjs`, `.jsx`); TypeScript is not parsed.
+- Python, JavaScript and TypeScript only (`.py`, `.js`, `.mjs`, `.cjs`, `.jsx`, `.ts`, `.mts`, `.cts`,
+  `.tsx`). TypeScript is read like JavaScript, types are ignored and both are compared with each other.
 - Python extracts action branches, conditional returns, single-loop comprehension filters,
   explicit predicates in returned dictionaries, and adjacent local predicate assignments.
   Earlier branches, enclosing tests and consecutive exit guards contribute to the path.
