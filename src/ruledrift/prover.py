@@ -732,11 +732,14 @@ def _minimize_xor_formula(
         cubes = _quine_mccluskey(diff_grid[0], len(bool_atoms))
         return _render_bool_cubes(cubes, bool_atoms, names, num_formats)
 
-    # Single 1D numeric variable + booleans: coalesce contiguous numeric intervals!
-    if len(num_items) == 1 and not enum_items and not rel_items:
+    if total_theory_dims != 1:
+        return None  # several theory dimensions at once: no short description
+
+    clauses: list[str] = []
+    if num_items:
+        # One numeric variable + booleans: coalesce contiguous numeric intervals
         lhs, thresholds = num_items[0]
         lhs_name = render_tree(lhs, human=True, names=names, num_formats=num_formats)
-        clauses: list[str] = []
         i = 0
         while i < len(diff_grid):
             m = diff_grid[i]
@@ -755,43 +758,22 @@ def _minimize_xor_formula(
             else:
                 clauses.append(f"{bool_s} && {interval_s}")
             i = j + 1
-        if len(clauses) <= 3:
-            return " || ".join(clauses)
-        return None
-
-    # Single enum variable + booleans
-    if len(enum_items) == 1 and not num_items and not rel_items:
-        lhs, lits = enum_items[0]
-        lhs_name = render_tree(lhs, human=True, names=names, num_formats=num_formats)
-        clauses = []
-        for idx, m in enumerate(diff_grid):
-            if m == 0:
-                continue
-            if idx < len(lits):
-                enum_s = f"{lhs_name} == {render_tree(lits[idx], human=True, names=names, num_formats=num_formats)}"
-            else:
-                excluded = ", ".join(render_tree(l, human=True, names=names, num_formats=num_formats) for l in lits)
-                enum_s = f"{lhs_name} not in [{excluded}]"
-            bool_s = _render_bool_cubes(_quine_mccluskey(m, len(bool_atoms)), bool_atoms, names, num_formats)
-            clauses.append(enum_s if bool_s == "true" else f"{bool_s} && {enum_s}")
-        if len(clauses) <= 3:
-            return " || ".join(clauses)
-        return None
-
-    # Single relational pair + booleans
-    if len(rel_items) == 1 and not num_items and not enum_items:
-        rel_labels = [lbl for _, lbl in _rel_cells(rel_items[0], names)]
-        clauses = []
+    else:
+        # One enum variable or one relational pair + booleans: one label per grid cell
+        if enum_items:
+            lhs, lits = enum_items[0]
+            lhs_name = render_tree(lhs, human=True, names=names, num_formats=num_formats)
+            shown = [render_tree(lit, human=True, names=names, num_formats=num_formats) for lit in lits]
+            labels = [f"{lhs_name} == {v}" for v in shown] + [f"{lhs_name} not in [{', '.join(shown)}]"]
+        else:
+            labels = [lbl for _, lbl in _rel_cells(rel_items[0], names)]
         for idx, m in enumerate(diff_grid):
             if m == 0:
                 continue
             bool_s = _render_bool_cubes(_quine_mccluskey(m, len(bool_atoms)), bool_atoms, names, num_formats)
-            clauses.append(rel_labels[idx] if bool_s == "true" else f"{bool_s} && {rel_labels[idx]}")
-        if len(clauses) <= 3:
-            return " || ".join(clauses)
-        return None
-
-    return None
+            label = labels[min(idx, len(labels) - 1)] if enum_items else labels[idx]
+            clauses.append(label if bool_s == "true" else f"{bool_s} && {label}")
+    return " || ".join(clauses) if len(clauses) <= 3 else None
 
 
 def _synthesize_witness(

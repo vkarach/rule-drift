@@ -24,6 +24,7 @@ from . import risk as risk_mod
 from .hints import build_hint
 from .model import RISK_ORDER, Finding, Fragment
 from .normalize import (
+    is_node,
     _collect_vars,
     _rename_and_sort,
     count_terms,
@@ -248,7 +249,7 @@ def _disjoint_strings(fp1, fp2) -> bool:
 
 
 def _collect_eq_numbers(node: tuple, out: dict[tuple, set]) -> None:
-    if not isinstance(node, tuple) or not node:
+    if not is_node(node):
         return
     tag = node[0]
     if tag == "cmp" and len(node) == 4 and node[1] in ("==", "!=") and _is_num_lit(node[3]):
@@ -313,11 +314,10 @@ def _check_aligned_pair_drift(
 
     # Drift A3: copies sharing 2+ terms, one has an extra term
     if len(shared) >= min_shared_terms:
-        if len(only1) == 0 and 1 <= len(only2) <= max_extra_terms:
-            added = ", ".join(sorted(_show(e, names2, num_formats) for e in only2))
-            return ("extra_term", f"extra/missing term: {added}", None)
-        if len(only2) == 0 and 1 <= len(only1) <= max_extra_terms:
-            added = ", ".join(sorted(_show(e, names1, num_formats) for e in only1))
+        # exactly one side has extra terms; both sides empty means equal trees
+        extra, extra_names = (only2, names2) if not only1 else (only1, names1) if not only2 else ((), None)
+        if 1 <= len(extra) <= max_extra_terms:
+            added = ", ".join(sorted(_show(e, extra_names, num_formats) for e in extra))
             return ("extra_term", f"extra/missing term: {added}", None)
 
     # Drift A4: copies of 2+ terms differing in one comparison on the same operand

@@ -44,6 +44,7 @@ from .experiment.sandbox import run as run_cmd
 from .experiment.sandbox import temporary_copy
 from .model import Finding, Fragment, Report
 from .normalize import (
+    is_node,
     _collect_vars,
     count_terms,
     normalize_with_names,
@@ -132,12 +133,8 @@ def _to_camel(words: Sequence[str]) -> str:
     return words[0] + "".join(w.capitalize() for w in words[1:])
 
 
-def _is_nonempty_tuple(node: object) -> bool:
-    return isinstance(node, tuple) and bool(node)
-
-
 def _first_attr_name(node: tuple) -> str | None:
-    if not _is_nonempty_tuple(node):
+    if not is_node(node):
         return None
     if node[0] == "attr" and len(node) == 3 and isinstance(node[2], str):
         return node[2]
@@ -229,7 +226,7 @@ def _emit_all(nodes: Sequence[tuple], language: str, var_names: Mapping[str, str
 
 def emit_code_expr(node: tuple, language: str, var_names: Mapping[str, str]) -> str | None:
     """Emit runnable Python or JavaScript expression code from a normalized tuple AST."""
-    if not _is_nonempty_tuple(node):
+    if not is_node(node):
         return None
     is_py = language == "python"
     tag = node[0]
@@ -785,14 +782,18 @@ def _verify_in_sandbox(
     before_edits = finding.edits_required
 
     with temporary_copy(folder) as copy:
-        witness_before = "not_run"
-        witness_after = "not_run"
-        if witness_code and finding.locations[0].language == "python":
+        run_witness = witness_code and finding.locations[0].language == "python"
+
+        def witness_status() -> str:
+            if not run_witness:
+                return "not_run"
             wpath = copy / witness_filename
             wpath.write_text(witness_code, encoding="utf-8", newline="\n")
-            wb = run_cmd(f'"{Path(sys.executable).as_posix()}" -m pytest -q {witness_filename}', copy, timeout)
-            witness_before = wb.status
+            status = run_cmd(f'"{Path(sys.executable).as_posix()}" -m pytest -q {witness_filename}', copy, timeout).status
             wpath.unlink(missing_ok=True)
+            return status
+
+        witness_before = witness_status()
 
         for rel, content in patched_files.items():
             dest = copy / rel
@@ -804,12 +805,7 @@ def _verify_in_sandbox(
         after_edits = max((f.edits_required for f in after_judged), default=1)
         verified = len(after_judged) == 0 and after_report.risk == "LOW"
 
-        if witness_code and finding.locations[0].language == "python":
-            wpath = copy / witness_filename
-            wpath.write_text(witness_code, encoding="utf-8", newline="\n")
-            wa = run_cmd(f'"{Path(sys.executable).as_posix()}" -m pytest -q {witness_filename}', copy, timeout)
-            witness_after = wa.status
-            wpath.unlink(missing_ok=True)
+        witness_after = witness_status()
 
         tests_status = "not_run"
         note = ""

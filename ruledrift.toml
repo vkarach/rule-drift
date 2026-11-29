@@ -1,0 +1,17 @@
+# RuleDrift checking its own source: `ruledrift check .`
+exclude = ["tests", "examples", "tools", "target", "docs", "ruledrift-out"]
+
+# Accepted after review (29.11.2026). These are not copied business rules:
+# tree walkers dispatch on the same node kinds in different passes, and the
+# Python and JavaScript adapters mirror each other on purpose.
+ignore = [
+  # render_tree (report text) vs emit_code_expr (runnable Python/JS code): two printers of one tree
+  "031d9e0e2c65", "cab25444ba23", "d48e837d6e50", "f200486bde07",
+  "6906021b5f0a", "ec6fed5b05b6", "e26daf72c4ac", "679b68c32177",
+  # normalize/recommend passes that all branch on and/or, add/sub, null literal nodes
+  "da9b8653c596", "b70e0665d8f0", "d46f48caac21",
+  # Python vs JavaScript adapters: same guard shape, grammar-specific node types
+  "2eafa2d7dea5", "94f66d879937",
+  # JavaScript adapter: two different None checks; two walkers of destructuring patterns
+  "84e037b9da33", "2e46f108c5ab",
+]

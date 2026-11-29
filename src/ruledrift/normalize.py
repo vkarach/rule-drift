@@ -61,6 +61,11 @@ def _make_lit(val: Any) -> tuple:
     return ("lit", "str", str(val))
 
 
+def is_node(node: Any) -> bool:
+    """A non-empty tuple tree node."""
+    return isinstance(node, tuple) and bool(node)
+
+
 def _is_lit(node: Any) -> bool:
     return isinstance(node, tuple) and len(node) == 3 and node[0] == "lit"
 
@@ -375,7 +380,7 @@ def _order_key(node: tuple) -> tuple[str, str]:
 def _var_blind_key(node: Any) -> str:
     if isinstance(node, str):
         return node
-    if not isinstance(node, tuple) or not node:
+    if not is_node(node):
         return repr(node)
     tag = node[0]
     if tag == "var":
@@ -485,13 +490,9 @@ def _canonicalize_linear_cmp(op: str, left: tuple, right: tuple) -> tuple | None
     # Two atoms with opposite unit coefficients: `a - b <op> c`
     if len(terms) == 2:
         items = list(terms.items())
-        (a1, c1), (a2, c2) = items[0], items[1]
-        if c1 == 1 and c2 == -1:
-            pos, neg = a1, a2
-        elif c1 == -1 and c2 == 1:
-            pos, neg = a2, a1
-        else:
+        if sorted(c for _, c in items) != [-1, 1]:
             return None
+        pos, neg = (a for c in (1, -1) for a, coeff in items if coeff == c)
         if rhs_const == 0:
             # `a - b >= 0` -> `a >= b` (oriented canonically)
             if _order_key(pos) > _order_key(neg):
@@ -813,7 +814,7 @@ def _is_wrapped_in_parens(text: str) -> bool:
 
 def needs_not_parens(node: tuple, rendered: str) -> bool:
     """Return True if negating `node` with `!` requires parentheses for precedence."""
-    if not isinstance(node, tuple) or not node:
+    if not is_node(node):
         return False
     tag = node[0]
     if tag in ("and", "or", "in", "cmp", "predicate"):

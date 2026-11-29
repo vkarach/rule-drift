@@ -27,7 +27,7 @@ from pathlib import Path
 
 from ..model import Fragment
 from ..parsing import LANGUAGES, parse
-from .patcher import PatchError, check_span
+from .patcher import PatchError, check_span, is_javascript
 
 _PYTEST_RESULT_RE = re.compile(r"^(.+?::\S+)\s+(PASSED|FAILED|ERROR)\b")
 
@@ -52,7 +52,7 @@ def _build_canary_negation(fragment: Fragment, original_cond: str) -> str:
     cond = original_cond.strip()
     if fragment.language == "python":
         return f"not ({cond})"
-    if fragment.language in ("javascript", "typescript"):
+    if is_javascript(fragment):
         return f"!({cond})"
     raise PatchError(f"Unsupported language for canary coupling: {fragment.language!r}")
 

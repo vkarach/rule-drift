@@ -167,6 +167,10 @@ def _switch_context(node: Node, scope: Node, source: bytes) -> tuple[Node, Node]
     return context
 
 
+def _last_statement(node: Node) -> Node | None:
+    return next((child for child in reversed(node.named_children) if not child.is_extra), None)
+
+
 def _has_distinct_switch_entry(case: Node, value: Node, source: bytes) -> bool:
     def case_literal(value: Node | None) -> tuple | None:
         if value is None:
@@ -187,9 +191,9 @@ def _has_distinct_switch_entry(case: Node, value: Node, source: bytes) -> bool:
     if previous is not None:
         if previous.has_error:
             return False
-        last = next((child for child in reversed(previous.named_children) if not child.is_extra), None)
+        last = _last_statement(previous)
         while last is not None and last.type == "statement_block":
-            last = next((child for child in reversed(last.named_children) if not child.is_extra), None)
+            last = _last_statement(last)
         if last is None or last.type not in {"break_statement", "return_statement", "throw_statement", "continue_statement"}:
             return False
     while previous is not None:
