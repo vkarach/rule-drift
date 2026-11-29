@@ -423,3 +423,103 @@ def test_a_continue_guard_in_a_loop_is_a_copy_of_the_rule(tmp_path):
     findings = json.loads((tmp_path / "out" / "report.json").read_text(encoding="utf-8"))["findings"]
     assert sorted(loc["loc"]["file"] for f in findings if f["rule"] == "RD002" for loc in f["locations"]) == [
         "a.py", "a.py", "b.js", "b.js"]
+
+
+def _risks(folder, files):
+    from ruledrift import config, pipeline
+
+    folder.mkdir()
+    for name, text in files.items():
+        (folder / name).write_text(text, encoding="utf-8")
+    return [(f.rule, f.risk) for f in pipeline.run(folder, config.Config()).findings]
+
+
+def test_lone_two_term_copies_with_a_negated_field_or_swapped_connective_are_reported_low(tmp_path):
+    # one copy in each file, nothing to outvote the odd one: visible, but not blocking
+    assert _risks(tmp_path / "neg", {
+        "a.py": "def a(o):\n    return o.verified and o.balance > 0\n",
+        "b.py": "def b(o):\n    return not o.verified and o.balance > 0\n",
+    }) == [("RD002", "LOW")]
+    assert _risks(tmp_path / "or_swap", {
+        "a.js": "export const a = o => o.verified && o.balance > 0;\n",
+        "b.js": "export const b = o => o.verified || o.balance > 0;\n",
+    }) == [("RD002", "LOW")]
+    # the same shape is often two separate rules
+    assert _risks(tmp_path / "rules", {
+        "a.py": "def show_banner(u):\n    return u.trial and u.days_left < 3\n",
+        "b.py": "def send_reminder(u):\n    return not u.trial and u.days_left < 3\n",
+    }) == [("RD002", "LOW")]
+
+
+def test_drift_next_to_a_type_check_or_local_flag_still_blocks(tmp_path):
+    cases = {
+        "isinstance": ("def a(o):\n    return isinstance(o, Order) and o.paid and o.total > 100\n",
+                       "def b(o):\n    return isinstance(o, Order) and o.paid and o.total >= 100\n"),
+        "flag": ("def a(o, enabled):\n    return enabled and o.paid and o.country == 'DE'\n",
+                 "def b(o, enabled):\n    return enabled and o.paid\n"),
+        "len": ("def a(c):\n    return len(c.items) > 0 and c.user.verified and not c.user.banned\n",
+                "def b(c):\n    return len(c.items) > 0 and c.user.verified\n"),
+    }
+    for name, (a, b) in cases.items():
+        assert _risks(tmp_path / name, {"a.py": a, "b.py": b}) == [("RD002", "HIGH")], name
+    assert _risks(tmp_path / "typeof", {
+        "a.js": "export function a(o) { return typeof o.total === 'number' && o.paid && o.total > 100; }\n",
+        "b.js": "export function b(o) { return typeof o.total === 'number' && o.paid && o.total >= 100; }\n",
+    }) == [("RD002", "HIGH")]
+
+
+def test_copies_that_differ_only_in_a_type_check_are_low(tmp_path):
+    assert _risks(tmp_path / "isinstance", {
+        "a.py": "def a(o):\n    return isinstance(o, Order) and o.paid and o.total > 100\n",
+        "b.py": "def b(o):\n    return o.paid and o.total > 100\n",
+    }) == [("RD002", "LOW")]
+
+
+def test_a_missing_term_with_another_string_case_is_not_a_moved_bound(tmp_path):
+    # `kind == 'a'` vs `kind != 'b'` are separate cases, unlike `tenure >= 30` vs `tenure > 30`
+    risks = _risks(tmp_path / "cases", {
+        "a.py": "def a(o):\n    return o.ready and o.paid and o.kind == 'a' and o.vip\n",
+        "b.py": "def b(o):\n    return o.ready and o.paid and o.kind != 'b'\n",
+    })
+    assert ("RD002", "HIGH") not in risks
+
+
+def test_combined_missing_term_and_boundary_drift(tmp_path):
+    from ruledrift import config, pipeline
+
+    (tmp_path / "portal.ts").write_text(
+        "export function portal(u: any): boolean { return u.active && !u.fraud && u.tenure >= 30 && u.kyc; }\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "api.ts").write_text(
+        "export function api(u: any): boolean { return u.active && !u.fraud && u.tenure > 30; }\n",
+        encoding="utf-8",
+    )
+    findings = pipeline.run(tmp_path, config.Config()).findings
+    assert [f.rule for f in findings] == ["RD002"]
+    assert findings[0].risk == "HIGH"
+    assert any("kyc" in d and "tenure" in d for d in findings[0].difference)
+
+
+def test_elif_case_refinement_and_js_type_checks_do_not_block(tmp_path):
+    from ruledrift import config, pipeline
+
+    # pathspec-style elif refinement: `seg != '**' and seg == '*'` vs `seg != '**' and i == end`
+    d1 = tmp_path / "elif_case"
+    d1.mkdir()
+    (d1 / "a.py").write_text(
+        "def a(seg, i, end):\n    if seg == '**': return 0\n    elif seg == '*' and i == end: return 1\n    return 2\n",
+        encoding="utf-8",
+    )
+    (d1 / "b.py").write_text(
+        "def b(seg, i, end):\n    if seg == '**': return 0\n    elif i == end: return 1\n    return 2\n",
+        encoding="utf-8",
+    )
+    assert [f.rule for f in pipeline.run(d1, config.Config()).findings if f.risk != "LOW"] == []
+
+    # zod-style JS type checks: `!Array.isArray(x)` vs `typeof x === 'object'` -> not blocking
+    d2 = tmp_path / "js_type"
+    d2.mkdir()
+    (d2 / "a.js").write_text("export function a(x) { return !Array.isArray(x) && typeof x === 'object'; }\n", encoding="utf-8")
+    (d2 / "b.js").write_text("export function b(y) { return !Array.isArray(y) && typeof y === 'object'; }\n", encoding="utf-8")
+    assert all(f.risk == "LOW" for f in pipeline.run(d2, config.Config()).findings)

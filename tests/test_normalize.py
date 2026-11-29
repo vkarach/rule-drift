@@ -179,3 +179,38 @@ def test_negated_arithmetic_and_subscript_placeholder_lowering():
     rendered = render_tree(tree, human=True, names=names)
     assert "!client[kNeedDrain]" in rendered
     assert "$(" not in rendered and "$0" not in rendered
+
+
+def test_js_array_includes_matches_disjunction():
+    from ruledrift import adapters
+    from ruledrift.parsing import parse
+
+    src_a = b"export const a = u => u.active && ['SK', 'CZ', 'DE'].includes(u.region);\n"
+    src_b = b"export const b = x => x.active && (x.region === 'SK' || x.region === 'CZ' || x.region === 'DE');\n"
+    fa = adapters.extract("javascript", "a.js", parse("javascript", src_a), src_a)[0]
+    fb = adapters.extract("javascript", "b.js", parse("javascript", src_b), src_b)[0]
+    assert normalize(fa) == normalize(fb)
+
+
+def test_js_array_includes_with_one_element_or_a_variable_array():
+    from ruledrift import adapters
+    from ruledrift.parsing import parse
+
+    def tree(src: bytes):
+        return normalize(adapters.extract("javascript", "a.js", parse("javascript", src), src)[0])
+
+    one = tree(b"export const a = u => u.active && ['SK'].includes(u.region);\n")
+    assert one == tree(b"export const a = u => u.active && u.region === 'SK';\n")
+    # an array that is not a literal stays a call
+    assert "includes" in str(tree(b"export const a = u => u.active && REGIONS.includes(u.region);\n"))
+
+
+def test_render_tree_keeps_receiver_when_attr_collides_with_local_name():
+    from ruledrift.normalize import render_tree
+
+    tree = ("cmp", "==", ("attr", ("var", "$0"), "name"), ("var", "$1"))
+    rendered = render_tree(tree, human=True, names={"$0": "cookie", "$1": "name"})
+    assert rendered == "cookie.name == name"
+    # Without a colliding local name, human rendering stays concise
+    short = render_tree(("attr", ("var", "$0"), "active"), human=True, names={"$0": "user"})
+    assert short == "active"
