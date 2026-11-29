@@ -719,7 +719,7 @@ def detect(
     # copied rule that lost a term (`if (!o.ready) return false;` next to two full copies).
     partial: set[Fragment] = set()
     for frag in fragments:
-        if frag.symbol in _COMPARISON_METHODS:
+        if frag.symbol.rsplit(".", 1)[-1] in _COMPARISON_METHODS:
             continue  # `__lt__` and `__le__` compare the same fields with different operators by design
         try:
             norm_tree, names = normalize_with_names(frag)

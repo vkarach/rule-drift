@@ -228,7 +228,7 @@ def mutate(terms, kind):
         i = rng.choice(cmps)
         t = terms[i]
         swap = {">=": ">", ">": ">=", "<=": "<", "<": "<="}
-        terms[i] = Term("cmp", t.field, swap[t.op], t.value) if rng.random() < .5 else Term("cmp", t.field, t.op, t.value + 5)
+        terms[i] = Term("cmp", t.field, swap[t.op], t.value) if rng.random() < .5 else Term("cmp", t.field, t.op, t.value + 1)  # a far move is another rule: reported, not blocking
         return terms
     if kind == "typo":
         eqs = [i for i, t in enumerate(terms) if t.kind == "eq" and len(str(t.value)) >= 5]
