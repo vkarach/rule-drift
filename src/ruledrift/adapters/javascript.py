@@ -118,6 +118,8 @@ def _guard(node: Node, source: bytes) -> tuple[Node, str | tuple] | None:
         if not statements:
             return None
         *preceding, statement = statements
+    if statement.type == "continue_statement" and not preceding and statement.child_by_field_name("label") is None:
+        return condition, "false"  # `if (!ok) continue;` skips the item: a reject guard, like `return false`
     value = _first_child(statement)
     if value is None:
         return None

@@ -139,6 +139,10 @@ def _branch_predicates(node: Node, source: bytes, grouped_guards: set[Node], not
                 member = callee.child_by_field_name("attribute")
                 decision = "call " + _text(member or callee, source)
             return [([condition], "accept", decision)]
+        if statement.type == "continue_statement" and statement is statements[-1]:
+            # `if not ok: continue` skips the item: a reject guard of the rule the loop applies
+            note(node, "only the current iteration is modeled")
+            return [([condition], "reject", "")]
         if statement.type in {"break_statement", "continue_statement"}:
             note(node, "only the current iteration is modeled")
             return [([condition], "accept", statement.type.removesuffix("_statement"))]
