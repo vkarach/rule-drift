@@ -121,7 +121,7 @@ def test_multiline_condition_keeps_utf8_byte_offsets_and_ignores_comments():
     assert fragment.text == expression.decode()
 
 
-def test_local_assignment_is_normalized_but_called_function_name_is_kept():
+def test_local_value_is_substituted_but_called_function_name_is_kept():
     source = b"""def check(order, limit=3):
     ready = order.ready
     return ready and can_dispatch(order, minimum=limit)
@@ -129,8 +129,9 @@ def test_local_assignment_is_normalized_but_called_function_name_is_kept():
 
     [fragment] = extract("rules.py", parse("python", source), source)
 
-    assert fragment.bindings == (("$0", "ready"), ("$1", "order"), ("$2", "limit"))
-    assert fragment.tree == ("and", "$0", ("call", "can_dispatch", "$1", ("keyword", "minimum", "$2")))
+    assert fragment.bindings == (("$0", "order"), ("$1", "limit"))
+    assert fragment.tree == (
+        "and", ("attr", "$0", "ready"), ("call", "can_dispatch", "$0", ("keyword", "minimum", "$1")))
 
 
 def test_single_parameter_condition_keeps_tuple_tree():
@@ -155,3 +156,19 @@ def valid(o):
     [fragment] = extract("rules.py", tree, source)
     assert fragment.symbol == "valid"
     assert fragment.tree == READY_NOT_HOLD
+
+
+def test_value_returned_by_a_non_boolean_function_is_not_a_rule():
+    printer = b'''def show(node, tag):
+    if tag in ("var", "lit") and node:
+        return node
+    return str(node)
+
+
+def allowed(user, tag):
+    if tag in ("var", "lit") and user.active:
+        return user.vip
+    return False
+'''
+    under_if = {f.symbol for f in extract("x.py", parse("python", printer), printer) if "predicate" in str(f.tree)}
+    assert under_if == {"allowed"}, under_if

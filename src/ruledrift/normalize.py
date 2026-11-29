@@ -61,6 +61,11 @@ def _make_lit(val: Any) -> tuple:
     return ("lit", "str", str(val))
 
 
+def is_node(node: Any) -> bool:
+    """A non-empty tuple tree node."""
+    return isinstance(node, tuple) and bool(node)
+
+
 def _is_lit(node: Any) -> bool:
     return isinstance(node, tuple) and len(node) == 3 and node[0] == "lit"
 
@@ -84,6 +89,8 @@ _OP_ALIASES: dict[str, str] = {
 }
 
 _LENGTH_CALLS = frozenset({"len", "count", "size", "length"})
+_NON_EMPTY_BOUNDS = frozenset({(">", 0), ("!=", 0), (">=", 1)})
+_EMPTY_BOUNDS = frozenset({("==", 0), ("<=", 0), ("<", 1)})
 # Two ordered operands: ("add", a, b), ("sub", a, b), ("in", member, container)
 _BINARY_TAGS = frozenset({"add", "sub", "in"})
 
@@ -375,7 +382,7 @@ def _order_key(node: tuple) -> tuple[str, str]:
 def _var_blind_key(node: Any) -> str:
     if isinstance(node, str):
         return node
-    if not isinstance(node, tuple) or not node:
+    if not is_node(node):
         return repr(node)
     tag = node[0]
     if tag == "var":
@@ -485,13 +492,9 @@ def _canonicalize_linear_cmp(op: str, left: tuple, right: tuple) -> tuple | None
     # Two atoms with opposite unit coefficients: `a - b <op> c`
     if len(terms) == 2:
         items = list(terms.items())
-        (a1, c1), (a2, c2) = items[0], items[1]
-        if c1 == 1 and c2 == -1:
-            pos, neg = a1, a2
-        elif c1 == -1 and c2 == 1:
-            pos, neg = a2, a1
-        else:
+        if sorted(c for _, c in items) != [-1, 1]:
             return None
+        pos, neg = (a for c in (1, -1) for a, coeff in items if coeff == c)
         if rhs_const == 0:
             # `a - b >= 0` -> `a >= b` (oriented canonically)
             if _order_key(pos) > _order_key(neg):
@@ -536,6 +539,18 @@ def _orient_comparisons(node: tuple) -> tuple:
     return node
 
 
+def _length_bound(node: tuple) -> tuple:
+    # a length is never negative, so these spellings mean exactly the same
+    op, left, right = node[1], node[2], node[3]
+    measured = (left[:2] == ("call", "len") and len(left) == 3) or (left[0] == "attr" and left[2] == "length")
+    if measured and _is_numeric_lit(right):
+        if (op, right[2]) in _NON_EMPTY_BOUNDS:
+            return ("cmp", "!=", left, _make_lit(0))
+        if (op, right[2]) in _EMPTY_BOUNDS:
+            return ("cmp", "==", left, _make_lit(0))
+    return node
+
+
 def _to_nnf(node: tuple, negated: bool = False) -> tuple:
     """Negation Normal Form: De Morgan, double negation, and comparison negation."""
     tag = node[0]
@@ -546,8 +561,8 @@ def _to_nnf(node: tuple, negated: bool = False) -> tuple:
         return (new_op, *(_to_nnf(c, negated) for c in node[1:]))
     if tag == "cmp":
         if negated and node[1] in _NEGATE_CMP:
-            return ("cmp", _NEGATE_CMP[node[1]], node[2], node[3])
-        return node
+            return _length_bound(("cmp", _NEGATE_CMP[node[1]], node[2], node[3]))
+        return _length_bound(node)
     if _is_lit(node) and node[1] == "bool":
         return _make_lit(not node[2]) if negated else node
     return ("not", node) if negated else node
@@ -558,7 +573,7 @@ def _negate_atomic(node: tuple) -> tuple:
     if node[0] == "not":
         return node[1]
     if node[0] == "cmp" and node[1] in _NEGATE_CMP:
-        return ("cmp", _NEGATE_CMP[node[1]], node[2], node[3])
+        return _length_bound(("cmp", _NEGATE_CMP[node[1]], node[2], node[3]))
     return ("not", node)
 
 
@@ -713,6 +728,7 @@ def _existence_target(term: tuple) -> tuple | None:
 
 
 def _accesses_member_of(node: tuple, target: tuple) -> bool:
+    """Whether evaluating this node requires a member of the target."""
     tag = node[0]
     if tag == "attr":
         if node[1] == target:
@@ -728,7 +744,8 @@ def _accesses_member_of(node: tuple, target: tuple) -> bool:
     if tag == "not":
         return _accesses_member_of(node[1], target)
     if tag in ("and", "or"):
-        return any(_accesses_member_of(c, target) for c in node[1:])
+        # Short-circuit evaluation can skip a member access in just one operand.
+        return all(_accesses_member_of(c, target) for c in node[1:])
     if tag in ("keyword", "null_test"):
         return _accesses_member_of(node[2], target)
     if tag in _BINARY_TAGS:
@@ -768,30 +785,26 @@ def has_domain_anchor(node: tuple) -> bool:
 
 
 def _drop_existence_checks(node: tuple) -> tuple:
-    """Drop `x` / `x != null` inside an `and` when another conjunct accesses `x.attr`."""
+    """Drop a receiver check already implied by a member test."""
     tag = node[0]
     if tag == "not":
         return ("not", _drop_existence_checks(node[1]))
-    if tag in ("and", "or"):
-        children = [_drop_existence_checks(c) for c in node[1:]]
-        if tag == "and":
-            kept: list[tuple] = []
-            for idx, term in enumerate(children):
-                target = _existence_target(term)
-                if target is not None and any(
-                    _accesses_member_of(other, target)
-                    for j, other in enumerate(children)
-                    if j != idx
-                ):
-                    continue
-                kept.append(term)
-            if not kept:
-                return children[0]
-            if len(kept) == 1:
-                return kept[0]
-            return ("and", *kept)
+    if tag not in ("and", "or"):
+        return node
+    children = [_drop_existence_checks(c) for c in node[1:]]
+    if tag == "or":
         return (tag, *children)
-    return node
+    kept = []
+    for idx, term in enumerate(children):
+        target = _existence_target(term)
+        if target is not None and any(
+            _accesses_member_of(other, target) for j, other in enumerate(children) if j != idx
+        ):
+            continue
+        kept.append(term)
+    if len(kept) > 1:
+        return (tag, *kept)
+    return (kept or children)[0]
 
 
 _NOT_OP_CHARS = frozenset(" +-*/%&|^<>=?:,")
@@ -813,7 +826,7 @@ def _is_wrapped_in_parens(text: str) -> bool:
 
 def needs_not_parens(node: tuple, rendered: str) -> bool:
     """Return True if negating `node` with `!` requires parentheses for precedence."""
-    if not isinstance(node, tuple) or not node:
+    if not is_node(node):
         return False
     tag = node[0]
     if tag in ("and", "or", "in", "cmp", "predicate"):
@@ -1103,11 +1116,13 @@ def _normalize_naming(
     if not tree:
         return (), {}
     node = _canonicalize_raw(tree)
-    if form == "reject":
-        node = ("not", node)
     node = _fold_bool_literals(node)
     node = _orient_comparisons(node)
-    node = _to_nnf(node, negated=False)
+    if form == "reject":
+        # Simplify receiver guards while they are still conjunctions in the source condition.
+        # A null disjunct in a source rule can select a distinct outcome and must survive.
+        node = _drop_existence_checks(_simplify_boolean(_to_nnf(node, negated=False)))
+    node = _to_nnf(node, negated=form == "reject")
     node = _simplify_boolean(node)
     node = _drop_existence_checks(node)
     node = _simplify_boolean(node)

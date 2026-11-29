@@ -126,7 +126,8 @@ ruledrift compare <path_a> <path_b> [--experiment] [--verify-repro] [--out <dir>
 - exit code of `compare`: `0`, or `2` on tool error or hash mismatch
 
 **Config** (`ruledrift.toml`): include and exclude patterns, minimum terms,
-failing risk level (default `MEDIUM`), ignored finding ids.
+failing risk level (default `MEDIUM`), ignored finding ids. With `--base` the file is read from the
+base revision and a changed file is reported in the analysis notes; `--config` is used as given.
 
 ## Rules
 
@@ -169,7 +170,7 @@ Skip `node_modules`, virtual environments, build output, reports and the cache b
 - only parsing and adapters are skipped; grouping, drift and risk always run over all
   fragments, because a changed file can copy a rule from an unchanged one
 - plain JSON in `.ruledrift_cache/` with its own `.gitignore`, so reading it never runs code
-- a damaged entry is ignored and the file is parsed again
+- a damaged entry, or one not signed with this user's key, is ignored and the file is parsed again
 - the report is byte-identical with and without the cache, cache statistics go to stderr
 
 ## Use by an AI agent

@@ -111,7 +111,7 @@ def examples() -> list[tuple[str, list[str], int, str]]:
         check("range_comparisons", 1, "comparison differs: age < 12"),
         check("range_comparisons_js", 1, "comparison differs: age < 12"),
         check("opposite_conditions", 1, "comparison differs: status != 'paid'"),
-        check("switch_copies_js", 0, "PASSED"),  # limitation: switch guard vs flat copy
+        check("switch_copies_js", 1, "RD001"),
     ] + [
         check(f"clean/{folder.name}", 0, "PASSED")
         for folder in sorted((EX / "clean").iterdir()) if folder.is_dir()

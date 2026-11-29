@@ -1,10 +1,12 @@
 import errno
 import hashlib
 from collections import Counter, defaultdict
+from collections.abc import Sequence
 from dataclasses import replace
 from pathlib import Path
 
 from . import __version__, adapters, changes, detect, hints, risk
+from .adapters._syntax import CRITICAL
 from .cache import Cache
 from .config import Config
 from .model import Finding, Fragment, Report
@@ -19,6 +21,7 @@ def run(
     base: str | None = None,
     cache: Cache | None = None,
     on_unreadable: OnError = lambda path, exc: None,
+    headlines: Sequence[str] = (),
 ) -> Report:
     folder = project_dir(root)
     commit = changes.resolve(folder, base) if base else ""
@@ -41,7 +44,7 @@ def run(
         except OSError as exc:
             cannot_read(rel, exc)
             continue
-        if source.startswith((b"\xff\xfe", b"\xfe\xff")):  # parsed as bytes it yields nothing and would pass
+        if _is_wide(source):  # parsed as bytes it yields nothing and would pass
             cannot_read(rel, OSError(errno.EILSEQ, "file is UTF-16 or UTF-32, save it as UTF-8"))
             continue
         files_read += 1
@@ -62,6 +65,8 @@ def run(
     coverage = {"files_read": files_read, "extracted": len(fragments), "eligible": 0}
     findings = detect.detect(fragments, config.min_terms, ignored_ids=frozenset(config.ignore),
                              previous=prior, coverage=coverage, notes=notes)
+    critical = sorted({note.removeprefix(CRITICAL) for note in notes if note.startswith(CRITICAL)})
+    notes = [note for note in notes if not note.startswith(CRITICAL)]
     if commit:
         changed = changes.changed_lines(folder, commit, skip=unreadable)
         findings = _against_base(findings, changed, base_rules)
@@ -74,15 +79,25 @@ def run(
         skipped=skipped,
         unreadable=sorted(unreadable),
         base=commit,
-        analysis_notes=sorted(set(notes)),
+        analysis_notes=[*headlines, *sorted(set(notes))],
         coverage=coverage,
+        critical=critical,
     )
+
+
+def _is_wide(source: bytes) -> bool:
+    # without a byte order mark, only the high share of NUL bytes tells UTF-16 and UTF-32 apart from UTF-8
+    marks = (b"\xff\xfe", b"\xfe\xff", b"\x00\x00\xfe\xff")
+    return source.startswith(marks) or source.count(0) * 5 > len(source)
 
 
 def _extract(language: str, file: str, source: bytes) -> tuple[list[Fragment], bool, list[str]]:
     tree = parse(language, source)
     notes: list[str] = []
-    found = adapters.extract(language, file, tree, source, notes=notes)
+    try:
+        found = adapters.extract(language, file, tree, source, notes=notes)
+    except RecursionError:
+        return [], True, [f"{CRITICAL}{file}: nested too deeply, the file was not analysed"]
     return found, has_syntax_error(language, tree), notes
 
 
@@ -150,7 +165,8 @@ def _against_base(findings: list[Finding], changed: changes.Changes, base: list[
             # more copies of a rule the base already had, drift keeps its higher rule
             if rule == "RD001" and 0 < existing[_form(finding.locations[0])] < finding.edits_required:
                 rule = "RD003"
-                finding = replace(finding, rule=rule, risk=risk.for_rule(rule))
+                # a finding judged LOW (shape checks) stays non-blocking as a new copy too
+                finding = replace(finding, rule=rule, risk="LOW" if finding.risk == "LOW" else risk.for_rule(rule))
             hint = hints.build_hint(rule, list(finding.locations), finding.difference, touched)
             finding = replace(finding, hint=hint, introduced_by_patch=True)
         result.append(finding)

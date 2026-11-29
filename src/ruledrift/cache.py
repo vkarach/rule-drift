@@ -13,7 +13,7 @@ from .model import Fragment, Location
 
 FOLDER = ".ruledrift_cache"
 FILE = "fragments.json"
-GRAMMARS = ("tree-sitter", "tree-sitter-javascript", "tree-sitter-python")
+GRAMMARS = ("tree-sitter", "tree-sitter-javascript", "tree-sitter-python", "tree-sitter-typescript")
 
 
 class Cache:

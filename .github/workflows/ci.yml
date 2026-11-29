@@ -1,9 +1,12 @@
 name: CI
 
 on:
-  push:
-    branches: [main]
   pull_request:
+  workflow_call:
+    outputs:
+      coverage:
+        description: Coverage badge JSON
+        value: ${{ jobs.tests.outputs.coverage }}
 
 permissions:
   contents: read
@@ -31,22 +34,3 @@ jobs:
           uv run --locked --group metrics coverage json -o "$RUNNER_TEMP/coverage.json"
           badge="$(uv run --locked --group metrics python tools/coverage_badge.py "$RUNNER_TEMP/coverage.json")"
           echo "json=$badge" >> "$GITHUB_OUTPUT"
-
-  coverage-badge:
-    if: github.event_name == 'push'
-    needs: tests
-    runs-on: ubuntu-24.04
-    concurrency: coverage-badge
-    permissions:
-      contents: write
-    steps:
-      - name: Publish to the badges branch
-        env:
-          BADGE: ${{ needs.tests.outputs.coverage }}
-          TOKEN: ${{ github.token }}
-        run: |
-          git init -q .
-          printf '%s\n' "$BADGE" > coverage.json
-          git add coverage.json
-          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -qm 'Update coverage badge'
-          git push -qf "https://x-access-token:$TOKEN@github.com/$GITHUB_REPOSITORY.git" HEAD:badges

@@ -17,6 +17,7 @@ from pathlib import Path
 
 from .model import Finding, Fragment
 from .normalize import normalize
+from .experiment.patcher import is_javascript
 from .prover import semantic_compare
 
 
@@ -182,7 +183,7 @@ def synthesize_witness_test(finding: Finding) -> WitnessTest | None:
     if lang == "python":
         code = _render_python_test(finding, frag_a, frag_b, payload, diff_formula)
         filename = f"test_ruledrift_witness_{fid}.py"
-    elif lang in ("javascript", "typescript"):
+    elif is_javascript(frag_a):
         code = _render_js_test(finding, frag_a, frag_b, payload, diff_formula)
         filename = f"ruledrift_witness_{fid}.test.mjs"
     else:

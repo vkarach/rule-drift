@@ -28,14 +28,16 @@ def _format_locs(frags: list[Fragment], max_items: int = 3) -> str:
     return ", ".join(shown)
 
 
-def _target_names(fragments: list[Fragment]) -> str:
-    n = len(fragments)
+def _symbol_names(fragments: list[Fragment]) -> str | None:
+    """`a, b and c` when every copy has its own function name (up to 4), else None."""
     symbols = [f.symbol for f in fragments if f.symbol]
-    if len(symbols) == n and len(set(symbols)) == n and n <= 4:
-        if n == 2:
-            return f"{symbols[0]} and {symbols[1]}"
-        return f"{', '.join(symbols[:-1])} and {symbols[-1]}"
-    return _format_locs(fragments, max_items=3)
+    if len(symbols) != len(fragments) or len(set(symbols)) != len(symbols) or len(symbols) > 4:
+        return None
+    return f"{', '.join(symbols[:-1])} and {symbols[-1]}"
+
+
+def _target_names(fragments: list[Fragment]) -> str:
+    return _symbol_names(fragments) or _format_locs(fragments, max_items=3)
 
 
 def build_hint(
@@ -62,9 +64,8 @@ def build_hint(
         )
 
     if rule in ("RD001", "RD003"):
-        symbols = [f.symbol for f in fragments if f.symbol]
-        if len(symbols) == n and len(set(symbols)) == n and n <= 4:
-            names = f"{symbols[0]} and {symbols[1]}" if n == 2 else f"{', '.join(symbols[:-1])} and {symbols[-1]}"
+        names = _symbol_names(fragments)
+        if names:
             return f"Extract the rule into one function and call it from {names}."
         locs = _format_locs(fragments, max_items=3)
         return f"Extract {n} identical rule copies ({locs}) into one shared function."

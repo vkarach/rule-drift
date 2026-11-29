@@ -13,6 +13,7 @@ def to_agent(report: Report, fail_on: str = "MEDIUM") -> str:
     state = verdict(report, fail_on)[0].split()[0]  # "INCOMPLETE CHECK" -> INCOMPLETE
     lines = [f"RULEDRIFT {state} risk={report.risk} problems={len(judged)} fail_on={fail_on}"]
     lines += [f"cannot read: {path}" for path in report.unreadable]
+    lines += [f"critical: {entry}" for entry in report.critical]
     if report.coverage:
         lines.append("coverage: extracted={extracted} eligible={eligible}".format(**report.coverage))
     lines.extend(f"analysis limit: {note}" for note in report.analysis_notes)
@@ -31,7 +32,7 @@ def to_agent(report: Report, fail_on: str = "MEDIUM") -> str:
     for f in older:
         lines.append(f"older, not judged: {f.rule} " + ", ".join(f"{c.loc.file}:{c.loc.start_line}" for c in f.locations))
     if state == "INCOMPLETE":
-        lines.append("next: some files could not be read; tell a person, this is not a pass.")
+        lines.append("next: some files or conditions could not be analysed; tell a person, this is not a pass.")
     elif judged and state == "BLOCKED":
         lines.append("next: fix every problem above, then run the same command again. "
                      "Never add ids to the ignore list yourself.")

@@ -36,7 +36,7 @@ from tree_sitter import Node
 
 from . import config as config_mod
 from . import pipeline
-from .adapters._syntax import walk
+from .adapters._syntax import syntax_tokens, walk
 from .config import Config
 from .detect import _iter_var_alignments
 from .experiment.patcher import check_span
@@ -44,6 +44,7 @@ from .experiment.sandbox import run as run_cmd
 from .experiment.sandbox import temporary_copy
 from .model import Finding, Fragment, Report
 from .normalize import (
+    is_node,
     _collect_vars,
     count_terms,
     normalize_with_names,
@@ -132,12 +133,8 @@ def _to_camel(words: Sequence[str]) -> str:
     return words[0] + "".join(w.capitalize() for w in words[1:])
 
 
-def _is_nonempty_tuple(node: object) -> bool:
-    return isinstance(node, tuple) and bool(node)
-
-
 def _first_attr_name(node: tuple) -> str | None:
-    if not _is_nonempty_tuple(node):
+    if not is_node(node):
         return None
     if node[0] == "attr" and len(node) == 3 and isinstance(node[2], str):
         return node[2]
@@ -229,7 +226,7 @@ def _emit_all(nodes: Sequence[tuple], language: str, var_names: Mapping[str, str
 
 def emit_code_expr(node: tuple, language: str, var_names: Mapping[str, str]) -> str | None:
     """Emit runnable Python or JavaScript expression code from a normalized tuple AST."""
-    if not _is_nonempty_tuple(node):
+    if not is_node(node):
         return None
     is_py = language == "python"
     tag = node[0]
@@ -402,9 +399,10 @@ def _resolve_call_args_for_copy(
 ) -> list[str] | None:
     """Map `target_vars` (`['$0', ...]`) to `copy_frag`'s local variable names."""
     copy_tree, copy_names = normalize_with_names(copy_frag)
+    bound = {name for _, name in copy_frag.bindings}
     if len(target_vars) == 1 and target_vars[0] != "$self":
         if "$0" in copy_names:
-            return [copy_names["$0"]]
+            return [copy_names["$0"]] if copy_names["$0"] in bound else None
         if len(copy_frag.bindings) == 1:
             return [copy_frag.bindings[0][1]]
         return None
@@ -425,7 +423,7 @@ def _resolve_call_args_for_copy(
                 best_score = score
                 best_map = cand
 
-    if best_map is None:
+    if best_map is None or not bound.issuperset(best_map.values()):
         return None
     return [best_map[tv] for tv in target_vars]
 
@@ -451,7 +449,7 @@ def _find_guard_group_replacement(
     source_bytes: bytes,
     frag: Fragment,
     call_expr: str,
-) -> tuple[int, int, str] | None:
+) -> tuple[int, int, str] | str | None:
     """Locate consecutive guard `if_statement`s for a `reject` fragment and build replacement."""
     tree = parse(language, source_bytes)
     start_row = frag.loc.start_line - 1
@@ -465,10 +463,13 @@ def _find_guard_group_replacement(
         return None
 
     last_if: Node | None = None
+    answers = set()
     sib: Node | None = first_if
     while sib is not None:
         if sib.type == "if_statement" and sib.start_point.row <= end_row:
             cond_node = sib.child_by_field_name("condition")
+            if (answer := sib.child_by_field_name("consequence")) is not None:
+                answers.add(tuple(t for t in syntax_tokens(answer, source_bytes) if t[0] not in {"{", "}", ";"}))
             if cond_node is not None and cond_node.start_byte <= frag.span[0] and frag.span[1] <= cond_node.end_byte:
                 last_if = sib
                 break
@@ -476,6 +477,8 @@ def _find_guard_group_replacement(
 
     if last_if is None:
         return None
+    if len(answers) > 1:
+        return "guards answer differently"
 
     consequence = last_if.child_by_field_name("consequence")
     if consequence is None:
@@ -623,6 +626,8 @@ def _synthesize_patch(
     for idx, var in enumerate(ordered_vars):
         raw_name = target_names.get(var, f"arg{idx}" if var != "$self" else "self")
         clean = raw_name if raw_name.isidentifier() else f"arg{idx}"
+        if clean == "this":
+            clean = "self"
         if clean in seen_params:
             clean = f"{clean}_{idx}"
         seen_params.add(clean)
@@ -647,7 +652,8 @@ def _synthesize_patch(
     helper_file = files_touched[0] if single_file else _choose_shared_module_relpath(files_touched, language, folder)
 
     body_expr = emit_code_expr(target_tree, language, var_to_param)
-    if body_expr is None:
+    typed = any(Path(rel).suffix in (".ts", ".mts", ".cts", ".tsx") for rel in files_touched)
+    if body_expr is None or typed:  # the generated helper is untyped JavaScript
         fallback_expr = render_tree(target_tree, human=True, names=var_to_param)
         helper_code = _format_helper_definition(helper_name, param_names or ["item"], fallback_expr, language)
         return helper_name, helper_file, helper_code.strip(), [], {}, "", "condition contains language-specific syntax; manual extraction advised"
@@ -704,7 +710,7 @@ def _synthesize_patch(
             site_edits.append(SiteEdit(loc_str, frag.symbol, "accept", call_expr))
         else:
             guard_rep = _find_guard_group_replacement(language, src_bytes, frag, call_expr)
-            if guard_rep is None:
+            if guard_rep is None or isinstance(guard_rep, str):
                 return (
                     helper_name,
                     helper_file,
@@ -712,7 +718,7 @@ def _synthesize_patch(
                     site_edits,
                     {},
                     "",
-                    f"{loc_str} guard block uses outer branch context; manual refactor advised",
+                    f"{loc_str} {guard_rep or 'guard block uses outer branch context'}; manual refactor advised",
                 )
             g_start, g_end, g_text = guard_rep
             byte_edits_by_file.setdefault(frag.loc.file, []).append((g_start, g_end, g_text))
@@ -785,14 +791,18 @@ def _verify_in_sandbox(
     before_edits = finding.edits_required
 
     with temporary_copy(folder) as copy:
-        witness_before = "not_run"
-        witness_after = "not_run"
-        if witness_code and finding.locations[0].language == "python":
+        run_witness = witness_code and finding.locations[0].language == "python"
+
+        def witness_status() -> str:
+            if not run_witness:
+                return "not_run"
             wpath = copy / witness_filename
             wpath.write_text(witness_code, encoding="utf-8", newline="\n")
-            wb = run_cmd(f'"{Path(sys.executable).as_posix()}" -m pytest -q {witness_filename}', copy, timeout)
-            witness_before = wb.status
+            status = run_cmd(f'"{Path(sys.executable).as_posix()}" -m pytest -q {witness_filename}', copy, timeout).status
             wpath.unlink(missing_ok=True)
+            return status
+
+        witness_before = witness_status()
 
         for rel, content in patched_files.items():
             dest = copy / rel
@@ -804,12 +814,7 @@ def _verify_in_sandbox(
         after_edits = max((f.edits_required for f in after_judged), default=1)
         verified = len(after_judged) == 0 and after_report.risk == "LOW"
 
-        if witness_code and finding.locations[0].language == "python":
-            wpath = copy / witness_filename
-            wpath.write_text(witness_code, encoding="utf-8", newline="\n")
-            wa = run_cmd(f'"{Path(sys.executable).as_posix()}" -m pytest -q {witness_filename}', copy, timeout)
-            witness_after = wa.status
-            wpath.unlink(missing_ok=True)
+        witness_after = witness_status()
 
         tests_status = "not_run"
         note = ""
@@ -995,8 +1000,10 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if not args.path.exists():
             raise FileNotFoundError(f"path does not exist: {args.path}")
-        cfg = config_mod.load(args.path, args.config)
-        report = pipeline.run(args.path, cfg, args.base)
+        cfg, headlines = config_mod.for_check(args.path, args.config, args.base)
+        for note in headlines:
+            print(f"ruledrift: note: {note}", file=sys.stderr)
+        report = pipeline.run(args.path, cfg, args.base, headlines=headlines)
         recs = recommend_report(
             report,
             root=args.path,

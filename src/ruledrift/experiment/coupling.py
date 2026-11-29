@@ -26,8 +26,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ..model import Fragment
-from ..parsing import LANGUAGES, parse
-from .patcher import PatchError, check_span
+from ..parsing import EXTENSIONS, LANGUAGES, parse
+from .patcher import PatchError, check_span, is_javascript
 
 _PYTEST_RESULT_RE = re.compile(r"^(.+?::\S+)\s+(PASSED|FAILED|ERROR)\b")
 
@@ -52,7 +52,7 @@ def _build_canary_negation(fragment: Fragment, original_cond: str) -> str:
     cond = original_cond.strip()
     if fragment.language == "python":
         return f"not ({cond})"
-    if fragment.language in ("javascript", "typescript"):
+    if is_javascript(fragment):
         return f"!({cond})"
     raise PatchError(f"Unsupported language for canary coupling: {fragment.language!r}")
 
@@ -73,7 +73,8 @@ def _apply_canary_mutation(root: Path, fragment: Fragment) -> str:
     mut_bytes = bytearray(raw_bytes)
     mut_bytes[start:end] = replacement.encode("utf-8")
     patched_bytes = bytes(mut_bytes)
-    if fragment.language in LANGUAGES and parse(fragment.language, patched_bytes).root_node.has_error:
+    grammar = EXTENSIONS.get(target_path.suffix, fragment.language)
+    if grammar in LANGUAGES and parse(grammar, patched_bytes).root_node.has_error:
         raise PatchError(
             f"Canary mutation produced invalid syntax at {fragment.loc.file}:{fragment.loc.start_line}"
         )
