@@ -84,6 +84,8 @@ _OP_ALIASES: dict[str, str] = {
 }
 
 _LENGTH_CALLS = frozenset({"len", "count", "size", "length"})
+_NON_EMPTY_BOUNDS = frozenset({(">", 0), ("!=", 0), (">=", 1)})
+_EMPTY_BOUNDS = frozenset({("==", 0), ("<=", 0), ("<", 1)})
 # Two ordered operands: ("add", a, b), ("sub", a, b), ("in", member, container)
 _BINARY_TAGS = frozenset({"add", "sub", "in"})
 
@@ -536,6 +538,18 @@ def _orient_comparisons(node: tuple) -> tuple:
     return node
 
 
+def _length_bound(node: tuple) -> tuple:
+    # a length is never negative, so these spellings mean exactly the same
+    op, left, right = node[1], node[2], node[3]
+    measured = (left[:2] == ("call", "len") and len(left) == 3) or (left[0] == "attr" and left[2] == "length")
+    if measured and _is_numeric_lit(right):
+        if (op, right[2]) in _NON_EMPTY_BOUNDS:
+            return ("cmp", ">", left, _make_lit(0))
+        if (op, right[2]) in _EMPTY_BOUNDS:
+            return ("cmp", "==", left, _make_lit(0))
+    return node
+
+
 def _to_nnf(node: tuple, negated: bool = False) -> tuple:
     """Negation Normal Form: De Morgan, double negation, and comparison negation."""
     tag = node[0]
@@ -546,8 +560,8 @@ def _to_nnf(node: tuple, negated: bool = False) -> tuple:
         return (new_op, *(_to_nnf(c, negated) for c in node[1:]))
     if tag == "cmp":
         if negated and node[1] in _NEGATE_CMP:
-            return ("cmp", _NEGATE_CMP[node[1]], node[2], node[3])
-        return node
+            return _length_bound(("cmp", _NEGATE_CMP[node[1]], node[2], node[3]))
+        return _length_bound(node)
     if _is_lit(node) and node[1] == "bool":
         return _make_lit(not node[2]) if negated else node
     return ("not", node) if negated else node
@@ -558,7 +572,7 @@ def _negate_atomic(node: tuple) -> tuple:
     if node[0] == "not":
         return node[1]
     if node[0] == "cmp" and node[1] in _NEGATE_CMP:
-        return ("cmp", _NEGATE_CMP[node[1]], node[2], node[3])
+        return _length_bound(("cmp", _NEGATE_CMP[node[1]], node[2], node[3]))
     return ("not", node)
 
 
