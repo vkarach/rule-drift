@@ -14,10 +14,20 @@ from .report.text_report import not_checked, to_text, use_color
 from .source import project_dir
 
 
+START = """RuleDrift finds copies of one business rule that no longer agree.
+
+  ruledrift check .          check the project in this folder
+  ruledrift fix              let an AI fix what check found (asks which AI the first time)
+  ruledrift config           change which AI fixes, or add an API key
+
+More: ruledrift check -h, ruledrift fix -h
+"""
+
+
 def main(argv: list[str] | None = None) -> int:
     _write_utf8(sys.stdout, sys.stderr)
     parser = argparse.ArgumentParser(prog="ruledrift")
-    sub = parser.add_subparsers(dest="command", required=True)
+    sub = parser.add_subparsers(dest="command")
     check = sub.add_parser("check", help="check a project or a file")
     check.add_argument("path", type=Path)
     check.add_argument("--config", type=Path)
@@ -47,6 +57,9 @@ def main(argv: list[str] | None = None) -> int:
     config.add_argument("action", nargs="*", help="a provider name to switch to, or `edit`")
     args = parser.parse_args(argv)
 
+    if args.command is None:
+        sys.stdout.write(START)
+        return 0
     try:
         if args.command == "compare":
             return _compare(args)
@@ -118,8 +131,13 @@ def _fix(args: argparse.Namespace) -> int:
         raise FileNotFoundError(f"path does not exist: {args.path}")
     mine = settings.load()
     provider = args.provider or mine.provider
+    if not provider and sys.stdin.isatty():
+        print("First run: choose which AI fixes the code. You can change it later with `ruledrift config`.\n")
+        _config([])
+        mine = settings.load()
+        provider = mine.provider
     if not provider:
-        raise ValueError("no provider: run `ruledrift config` once, or pass --provider claude-cli")
+        raise ValueError("no AI chosen: run `ruledrift config` once, or pass --provider claude-cli")
     ask = providers.get(provider, mine.keys)
     test = args.test or mine.test
     if test is None and (spec := load_spec(root)) is not None:
@@ -132,6 +150,8 @@ def _fix(args: argparse.Namespace) -> int:
         wrote = f" -> model wrote {', '.join(step.wrote) or 'nothing'}" if step.wrote or n < len(result.steps) - 1 else ""
         print(f"try {n}: {step.verdict.removeprefix('RULEDRIFT ')} · tests {step.tests}{wrote}")
     print(("✓ FIXED — " if result.fixed else "✗ NOT FIXED — ") + result.reason)
+    if not result.fixed:
+        print("nothing written. Try another AI (ruledrift config) or more tries: ruledrift fix --tries 5")
     if result.diff:
         print(result.diff, end="")
     if result.fixed and result.changed:
@@ -139,7 +159,7 @@ def _fix(args: argparse.Namespace) -> int:
             loop.apply(root, result.changed)
             print(f"written: {', '.join(sorted(result.changed))}")
         else:
-            print("nothing written; run again with --apply to keep this fix")
+            print("\nnothing written yet. To keep this fix: ruledrift fix --apply")
     return 0 if result.fixed else 1
 
 
@@ -152,9 +172,15 @@ def _config(action: list[str]) -> int:
 
     from .fix import providers, settings
 
-    choices = [("claude-cli", "Claude, your login"), ("gemini-cli", "Gemini, your Google login"),
-               ("codex-cli", "GPT, your ChatGPT login"), ("deepseek", "DeepSeek API key"),
-               ("openai", "OpenAI API key"), ("gemini", "Gemini API key"), ("anthropic", "Claude API key")]
+    choices = [
+        ("claude-cli", "Claude    - the account you use in Claude Code, no key"),
+        ("gemini-cli", "Gemini    - your Google account, no key"),
+        ("codex-cli", "GPT       - your ChatGPT account, no key"),
+        ("deepseek", "DeepSeek  - API key from platform.deepseek.com/api_keys"),
+        ("openai", "OpenAI    - API key from platform.openai.com/api-keys"),
+        ("gemini", "Gemini    - API key from aistudio.google.com/apikey"),
+        ("anthropic", "Claude    - API key from console.anthropic.com"),
+    ]
     file = settings.create()
     mine = settings.load()
     if action == ["edit"]:
@@ -169,10 +195,10 @@ def _config(action: list[str]) -> int:
             raise ValueError(f"unknown provider {action[0]!r}; use one of: {', '.join(providers.NAMES)}")
         provider = action[0]
     elif sys.stdin.isatty():
-        print(f"now: {mine.provider or 'not set'}\n")
+        print("Which AI should fix the code?" + (f" (now: {mine.provider})" if mine.provider else "") + "\n")
         for n, (name, what) in enumerate(choices, 1):
-            print(f"  {n}. {name:<11} {what}" + ("   <- now" if mine.provider and mine.provider.split(':')[0] == name else ""))
-        pick = input("\nnumber (Enter keeps the current one): ").strip()
+            print(f"  {n}. {what}" + ("   <- now" if mine.provider and mine.provider.split(':')[0] == name else ""))
+        pick = input("\ntype a number and press Enter" + (" (just Enter keeps it): " if mine.provider else ": ")).strip()
         if not pick:
             return 0
         if not pick.isdigit() or not 1 <= int(pick) <= len(choices):
@@ -189,11 +215,39 @@ def _config(action: list[str]) -> int:
         if key:
             keys[name] = key
     settings.save(dataclasses.replace(mine, provider=provider, keys=keys))
-    login = {"gemini-cli": "gemini", "codex-cli": "codex login"}.get(name)
-    print(f"saved: provider = {provider}" + (f"\nsign in once if you have not: {login}" if login else ""))
+    print(f"saved: {provider}")
+    if name in providers.CLIS:
+        _sign_in(name, providers)
     if env and not os.environ.get(env) and name not in keys:
         print(f"no key yet: run `ruledrift config {name}` in a terminal, or set {env}")
     return 0
+
+
+def _sign_in(name: str, providers) -> None:
+    import shlex
+    import shutil
+    import subprocess
+
+    tool = providers.CLIS[name][0]
+    if shutil.which(tool) is None:
+        print(f"{tool} is not installed. Install it first, then run `ruledrift config` again.")
+        return
+    state = providers.signed_in(name)
+    if state:
+        print(f"✓ already signed in to {tool}. Now run: ruledrift fix")
+        return
+    command = providers.LOGIN[tool]
+    if not sys.stdin.isatty():
+        print(f"not signed in yet: run `{command}`")
+        return
+    if input(f"Not signed in to {tool}. Sign in now? (Enter = yes, n = later): ").strip().lower() in ("n", "no"):
+        print(f"later: run `{command}`")
+        return
+    if tool == "gemini":
+        print("Gemini opens: choose 'Login with Google', finish in the browser, then type /quit")
+    subprocess.run(shlex.split(command))
+    ok = providers.signed_in(name)
+    print(f"✓ signed in. Now run: ruledrift fix" if ok else f"still not signed in; try again: {command}")
 
 
 def _write_utf8(*streams) -> None:

@@ -39,7 +39,24 @@ CLIS = {
     "gemini-cli": ["gemini", "--approval-mode", "plan", "-p", ""],
     "codex-cli": ["codex", "exec", "--sandbox", "read-only", "--skip-git-repo-check", "-"],
 }
-LOGIN = {"claude": "claude", "gemini": "gemini", "codex": "codex login"}
+LOGIN = {"claude": "claude auth login", "gemini": "gemini", "codex": "codex login"}
+
+
+def signed_in(name: str) -> bool | None:
+    """Is the command line tool behind `name` signed in? None when it cannot be told."""
+    tool = CLIS[name][0]
+    if shutil.which(tool) is None:
+        return False
+    try:
+        if tool == "claude":
+            done = subprocess.run([tool, "auth", "status"], capture_output=True, text=True, timeout=20)
+            return done.returncode == 0 and '"loggedIn": true' in done.stdout
+        if tool == "codex":
+            return subprocess.run([tool, "login", "status"], capture_output=True, timeout=20).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    home = Path(os.environ.get("GEMINI_CLI_HOME", Path.home())) / ".gemini"  # gemini keeps its Google login here
+    return (home / "oauth_creds.json").is_file() or bool(os.environ.get("GEMINI_API_KEY"))
 NAMES = sorted([*APIS, "anthropic", *CLIS])
 
 
