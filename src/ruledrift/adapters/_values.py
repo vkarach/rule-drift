@@ -27,6 +27,7 @@ class Values:
         self._source = source
         self._functions: dict[Node, tuple[dict[str, list], list[tuple[str, int]]]] = {}
         self._constants = self._module_constants(root)
+        self.inlined: dict[Node, Node] = {}  # name uses that stand for the value assigned between two guards
 
     def constant(self, name: str) -> Node | None:
         return self._constants.get(name)

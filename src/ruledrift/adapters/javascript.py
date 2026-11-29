@@ -62,7 +62,7 @@ def extract(file: str, tree: Tree, source: bytes, notes: list[str] | None = None
             if switch is False:
                 continue
             found: list[_Predicate] = []
-            if (chain := exit_chain(node, source, chained, _refusal, _guard, _succeeds)) is not None:
+            if (chain := exit_chain(node, source, chained, _refusal, _guard, _succeeds, _defines, {})) is not None:
                 found.append((chain, "reject", ""))
             found.extend(_own_predicates(node, source, grouped_guards))
             if not found and node not in chained and notes is not None:
@@ -95,8 +95,8 @@ def _negated(node: Node) -> Node | None:
 
 
 def _own_predicates(node: Node, source: bytes, grouped_guards: set[Node]) -> list[_Predicate]:
-    if (group := guard_group(node, source, grouped_guards, _guard)) is not None:
-        return [(group[0], "accept" if group[1] == "true" else "reject", "")]
+    if (group := guard_group(node, source, grouped_guards, _guard, _defines, {})) is not None:
+        return [(expressions, "accept" if group[1] == "true" else "reject", "") for expressions in group[0]]
     header = node.child_by_field_name("condition")
     condition = _first_child(header) if header is not None else None
     if condition is None or node.has_error:
@@ -246,6 +246,20 @@ def _fragment(
 
 def _first_child(node: Node) -> Node | None:
     return next((child for child in node.named_children if not child.is_extra), None)
+
+
+def _defines(statement: Node, source: bytes) -> tuple[tuple[str, ...], Node] | None:
+    # only `const` values are substituted into conditions, so only they may sit between guards
+    kind = statement.child_by_field_name("kind") if statement.type == "lexical_declaration" else None
+    if kind is None or kind.type != "const" or statement.has_error:
+        return None
+    declarators = [child for child in statement.named_children if child.type == "variable_declarator"]
+    if len(declarators) != 1:
+        return None
+    name, value = declarators[0].child_by_field_name("name"), declarators[0].child_by_field_name("value")
+    if name is None or value is None:
+        return None
+    return tuple(_bound_names(name, source)), value
 
 
 def _guard(node: Node, source: bytes) -> tuple[Node, str | tuple] | None:

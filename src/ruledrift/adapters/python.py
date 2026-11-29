@@ -66,8 +66,9 @@ def extract(file: str, tree: Tree, source: bytes, notes: list[str] | None = None
         if context is None:
             continue
         local_names = _local_names(scope, source, locals_by_scope)
+        values.inlined.clear()
         if node.type in {"if_statement", "elif_clause"}:
-            predicates = _branch_predicates(node, source, grouped_guards, chained, note)
+            predicates = _branch_predicates(node, source, grouped_guards, chained, values.inlined, note)
         elif node.type in {"assert_statement", "while_statement"}:
             test = node.child_by_field_name("condition") if node.type == "while_statement" else _return_value(node)
             expressions = _accept_condition(test)
@@ -140,18 +141,21 @@ def extract(file: str, tree: Tree, source: bytes, notes: list[str] | None = None
 
 
 def _branch_predicates(
-    node: Node, source: bytes, grouped_guards: set[Node], chained: set[Node], note: _Note,
+    node: Node, source: bytes, grouped_guards: set[Node], chained: set[Node], inlined: dict[Node, Node], note: _Note,
 ) -> list[_Predicate]:
-    chain = exit_chain(node, source, chained, _refusal, _guard, _succeeds)
+    chain = exit_chain(node, source, chained, _refusal, _guard, _succeeds, _defines, inlined)
     whole = [] if chain is None else [(chain, "reject", "")]
-    return [*whole, *_own_predicates(node, source, grouped_guards, note)]
+    return [*whole, *_own_predicates(node, source, grouped_guards, inlined, note)]
 
 
-def _own_predicates(node: Node, source: bytes, grouped_guards: set[Node], note: _Note) -> list[_Predicate]:
-    group = _elif_group(node, source, grouped_guards) or guard_group(node, source, grouped_guards, _guard)
+def _own_predicates(
+    node: Node, source: bytes, grouped_guards: set[Node], inlined: dict[Node, Node], note: _Note,
+) -> list[_Predicate]:
+    chain = _elif_group(node, source, grouped_guards)
+    group = ([chain[0]], chain[1]) if chain else guard_group(node, source, grouped_guards, _guard, _defines, inlined)
     if group is not None:
-        expressions, outcome = group
-        return [(expressions, "accept" if outcome == "true" else "reject", "")]
+        runs, outcome = group
+        return [(expressions, "accept" if outcome == "true" else "reject", "") for expressions in runs]
 
     condition = node.child_by_field_name("condition")
     statements = _statements(node.child_by_field_name("consequence"))
@@ -322,6 +326,16 @@ def _accept_condition(expression: Node | None) -> tuple[Node, ...]:
     return (expression,)
 
 
+def _defines(statement: Node, source: bytes) -> tuple[tuple[str, ...], Node] | None:
+    assignment = _return_value(statement) if statement.type == "expression_statement" else None
+    if assignment is None or assignment.type != "assignment" or assignment.has_error:
+        return None
+    name, value = assignment.child_by_field_name("left"), assignment.child_by_field_name("right")
+    if name is None or value is None or name.type != "identifier" or value.type == "assignment":
+        return None
+    return (_text(name, source),), value
+
+
 def _guard(node: Node, source: bytes) -> tuple[Node, str | tuple] | None:
     if node.type != "if_statement" or node.has_error or node.child_by_field_name("alternative") is not None:
         return None
@@ -479,11 +493,13 @@ def _condition_tree(
     def base(child: Node) -> tuple | str:
         # an object being read from stays a name, only values are substituted
         inner = _unwrap(child)
-        if inner.type == "identifier" and (name := _text(inner, source)) in local_names:
+        if inner.type == "identifier" and inner not in values.inlined and (name := _text(inner, source)) in local_names:
             return bindings.setdefault(name, f"${len(bindings)}")
         return term(child)
 
     node = _unwrap(node)
+    if (assigned := values.inlined.get(node)) is not None:
+        return term(assigned)
     if node.type == "identifier":
         name = _text(node, source)
         if name in local_names:

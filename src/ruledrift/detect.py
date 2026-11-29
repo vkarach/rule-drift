@@ -553,15 +553,20 @@ def _rule_sites(items: Iterable[_NormItem]) -> list[_NormItem]:
     kept = [m for m in items if m.fragment.decision != "loop" or stated - {home(m)}]
     # sibling asserts differ only in local names, which normalization erases
     asserts = {home(m): m for m in kept if m.fragment.decision == "assert"}
-    return [m for m in kept if m.fragment.decision != "assert" or asserts[home(m)] is m]
+    kept = [m for m in kept if m.fragment.decision != "assert" or asserts[home(m)] is m]
+    # a condition and a narrower part of itself are one site, not two copies
+    return [m for m in kept if not any(
+        m.fragment.symbol and home(o) == home(m) and _covers(o.fragment, m.fragment)
+        and not _covers(m.fragment, o.fragment) for o in kept)]
+
+
+def _covers(outer: Fragment, inner: Fragment) -> bool:
+    return outer.loc.start_line <= inner.loc.start_line and inner.loc.end_line <= outer.loc.end_line
 
 
 def _built_on_each_other(left: _EquivClass, right: _EquivClass) -> bool:
-    def covers(outer: Fragment, inner: Fragment) -> bool:
-        return outer.loc.start_line <= inner.loc.start_line and inner.loc.end_line <= outer.loc.end_line
-
     return any(
-        a.symbol and (a.loc.file, a.symbol) == (b.loc.file, b.symbol) and (covers(a, b) or covers(b, a))
+        a.symbol and (a.loc.file, a.symbol) == (b.loc.file, b.symbol) and (_covers(a, b) or _covers(b, a))
         for a in (m.fragment for m in left.members)
         for b in (m.fragment for m in right.members)
     )

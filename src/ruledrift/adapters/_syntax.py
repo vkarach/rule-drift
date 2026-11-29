@@ -59,27 +59,71 @@ def source_text(node: Node | None, source: bytes) -> str:
     return source[node.start_byte:node.end_byte].decode("utf-8", errors="replace")
 
 
+Defines = Callable[[Node, bytes], tuple[tuple[str, ...], Node] | None]
+
+
+def past_definitions(statement: Node, source: bytes, defines: Defines) -> tuple[Node, dict[Node, Node]]:
+    # values computed only for the next check do not end a run of guards
+    pending: list[tuple[tuple[str, ...], Node]] = []
+    current: Node | None = statement
+    while current is not None:
+        if not current.is_extra:
+            if (found := defines(current, source)) is None:
+                break
+            pending.append(found)
+        current = current.next_named_sibling
+    if not pending or current is None or current.type != "if_statement":
+        return statement, {}
+    condition = current.child_by_field_name("condition")
+    reads = [] if condition is None else [node for node in walk(condition) if _is_read(node)]
+    uses: dict[Node, Node] = {}
+    for names, value in pending:
+        read = [node for node in reads if source_text(node, source) in names]
+        if not read:
+            return statement, {}
+        uses.update(dict.fromkeys(read, value))
+    return current, uses
+
+
+def _is_read(node: Node) -> bool:
+    parent = node.parent
+    if node.type != "identifier" or parent is None:
+        return False
+    if parent.type == "attribute":
+        return parent.child_by_field_name("attribute") != node
+    return parent.type != "keyword_argument" or parent.child_by_field_name("name") != node
+
+
 def guard_group(
     node: Node,
     source: bytes,
     grouped: set[Node],
     classify: Callable[[Node, bytes], tuple[Node, Hashable] | None],
-) -> tuple[list[Node], Hashable] | None:
+    defines: Defines,
+    inlined: dict[Node, Node],
+) -> tuple[list[list[Node]], Hashable] | None:
     guard = classify(node, source)
     if guard is None:
         return None
     condition, outcome = guard
     expressions = [condition]
+    adjacent: list[Node] | None = None  # the run before the first definition stays comparable on its own
     sibling = node.next_named_sibling
     while sibling is not None:
         if not sibling.is_extra:
-            guard = classify(sibling, source)
+            found, uses = past_definitions(sibling, source, defines)
+            guard = classify(found, source)
             if guard is None or guard[1] != outcome:
                 break
             expressions.append(guard[0])
-            grouped.add(sibling)
+            if found != sibling and adjacent is None:
+                adjacent = expressions[:-1]
+            if adjacent is None:
+                grouped.add(found)
+            inlined.update(uses)
+            sibling = found
         sibling = sibling.next_named_sibling
-    return expressions, outcome
+    return [expressions] if adjacent is None else [adjacent, expressions], outcome
 
 
 class Exit(NamedTuple):
@@ -95,17 +139,23 @@ def exit_chain(
     refusal: Callable[[Node, bytes], Exit | None],
     classify: Callable[[Node, bytes], tuple[Node, Hashable] | None],
     succeeds: Callable[[Node | None, list[Exit], bytes], bool],
+    defines: Defines,
+    inlined: dict[Node, Node],
 ) -> list[Node] | None:
     if node in chained:
         return None
     run: list[tuple[Node, Exit]] = []
+    across: dict[Node, Node] = {}
     sibling = node
     while sibling is not None:
         if not sibling.is_extra:
-            found = refusal(sibling, source)
+            target, uses = past_definitions(sibling, source, defines) if run else (sibling, {})
+            found = refusal(target, source)
             if found is None:
                 break
-            run.append((sibling, found))
+            run.append((target, found))
+            across.update(uses)
+            sibling = target
         sibling = sibling.next_named_sibling
     if len(run) < 2:
         return None
@@ -116,6 +166,7 @@ def exit_chain(
     if not succeeds(sibling, [found for _, found in run], source):
         return None
     chained.update(statement for statement, _ in run[1:])
+    inlined.update(across)
     return [found.condition for _, found in run]
 
 
