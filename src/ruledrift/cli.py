@@ -14,12 +14,22 @@ from .report.text_report import not_checked, to_text, use_color
 from .source import project_dir
 
 
+START = """RuleDrift finds copies of one business rule that no longer agree.
+
+  ruledrift check            check the project in this folder (or: ruledrift check PATH)
+  ruledrift fix              let an AI fix what check found (asks which AI the first time)
+  ruledrift config           change which AI fixes, or add an API key
+
+More: ruledrift check -h, ruledrift fix -h
+"""
+
+
 def main(argv: list[str] | None = None) -> int:
     _write_utf8(sys.stdout, sys.stderr)
     parser = argparse.ArgumentParser(prog="ruledrift")
-    sub = parser.add_subparsers(dest="command", required=True)
+    sub = parser.add_subparsers(dest="command")
     check = sub.add_parser("check", help="check a project or a file")
-    check.add_argument("path", type=Path)
+    check.add_argument("path", type=Path, nargs="?", default=Path("."), help="project folder or file (default: .)")
     check.add_argument("--config", type=Path)
     check.add_argument("--out", type=Path, default=Path("ruledrift-out"))
     check.add_argument("--base", metavar="REV", help="judge only findings touched since this git revision")
@@ -37,11 +47,48 @@ def main(argv: list[str] | None = None) -> int:
     compare.add_argument("path_b", type=Path)
     compare.add_argument("--out", type=Path, default=Path("ruledrift-out"))
     compare.add_argument("--verify-repro", action="store_true", help="rerun each side and compare report.json")
+    fix = sub.add_parser("fix", help="let an AI model fix what check blocks; check and tests decide")
+    fix.add_argument("path", type=Path, nargs="?", default=Path("."), help="project folder or a file in it (default: .)")
+    fix.add_argument("--provider", metavar="NAME[:MODEL]",
+                     help="claude-cli, gemini-cli, codex-cli (your login); openai, anthropic, deepseek, "
+                          "gemini (API key from the environment)")
+    fix.add_argument("--tries", type=int, help="model answers at most (default 3)")
+    fix.add_argument("--test", metavar="COMMAND", help="test command; default: test_command from experiment.toml")
+    fix.add_argument("--apply", action="store_true", help="write the fix into the project when it passes")
+    fix.add_argument("-v", "--verbose", action="store_true", help="show every try and the files sent")
+    fix.add_argument("--undo", action="store_true", help="put back the files the last kept fix changed")
+    fix.add_argument("--all", action="store_true",
+                     help="fix every problem in the project, not only those your changes since HEAD brought in")
+    sub.add_parser("mcp", help="run as an MCP server for AI agents (stdio)")
+    config = sub.add_parser("config", help="choose who fixes: a menu, `config NAME`, or `config edit`")
+    config.add_argument("action", nargs="*", help="a provider name to switch to, or `edit`")
+    words = sys.argv[1:] if argv is None else argv
+    commands = {"check", "compare", "fix", "config", "mcp"}
+    if len(words) >= 2 and words[0] in commands and words[1] in commands and not Path(words[1]).exists():
+        path = " ".join(words[2:]) or "."
+        sys.stderr.write(f"ruledrift: one command at a time:\n  ruledrift check {path}   see the problems\n"
+                         f"  ruledrift fix {path}     let an AI fix them\n")
+        return 2
     args = parser.parse_args(argv)
 
+    if args.command is None:
+        sys.stdout.write(START)
+        return 0
     try:
         if args.command == "compare":
             return _compare(args)
+        if args.command == "fix":
+            return _fix(args)
+        if args.command == "mcp":
+            from . import mcp_server
+            return mcp_server.serve()
+        if args.command == "config":
+            try:
+                from .fix import setup
+                return setup.run(args.action)
+            except (EOFError, KeyboardInterrupt):
+                print("\ncancelled, nothing changed", file=sys.stderr)
+                return 1
         if not args.path.exists():
             raise FileNotFoundError(f"path does not exist: {args.path}")
         cfg, headlines = config_mod.for_check(args.path, args.config, args.base)
@@ -90,6 +137,110 @@ def _compare(args: argparse.Namespace) -> int:
             text += f"reproducible: {name} report.json sha256 {digest}\n"
     sys.stdout.write(text)
     return 2 if any(r.incomplete for r in reports) else 0
+
+
+def _fix(args: argparse.Namespace) -> int:
+    from .experiment.spec import load as load_spec
+    from .fix import loop, providers, settings, setup
+
+    root = project_dir(args.path)
+    if not root.is_dir():
+        raise FileNotFoundError(f"path does not exist: {args.path}")
+    if args.undo:
+        undone = loop.undo(root)
+        print(f"undone: {', '.join(undone)}" if undone else "nothing to undo")
+        return 0
+    mine = settings.load()
+    provider = args.provider or mine.provider
+    if not provider:  # first run: the menu, when there is a person to ask
+        setup.run([])
+        mine = settings.load()
+        provider = mine.provider
+    if not provider:
+        raise ValueError("no AI chosen: run `ruledrift config` once, or pass --provider claude-cli")
+    ask = providers.get(provider, mine.keys)
+    test = args.test or mine.test
+    if test is None and (spec := load_spec(root)) is not None:
+        test = spec.test_command
+    base = None
+    if not args.all:
+        try:
+            changes.resolve(root, "HEAD")
+            base = "HEAD"
+        except Exception:  # not a git repository or no commit yet: every problem
+            pass
+    who = setup.LABELS.get(provider.split(":")[0], provider)
+    asked: list[list[str]] = []
+
+    def on_send(files: list[str]) -> None:
+        if not asked:
+            print(f"fixing with {who}…", flush=True)
+        asked.append(files)
+        if args.verbose:
+            print(f"   sent {', '.join(files)}", file=sys.stderr)
+
+    result = loop.repair(root, config_mod.load(root), ask, args.tries or mine.tries, test, on_send, base)
+    if result.reason == "nothing to fix":
+        print(setup.green("✓ nothing to fix") + " — check PASSED")
+        return 0
+    if args.verbose:
+        for n, step in enumerate(result.steps):
+            wrote = f" → wrote {', '.join(step.wrote) or 'nothing'}" if n < len(result.steps) - 1 else ""
+            print(f"   try {n}: {step.verdict} · tests {step.tests}{wrote}")
+    answers = len(asked)
+    count = f"{result.problems} problem{'s' * (result.problems != 1)}, {answers} {'try' if answers == 1 else 'tries'}"
+    partial = bool(result.opinions) and result.reason.startswith("the AI did not fix")
+    print()
+    if result.fixed:
+        print(setup.green("✓ FIXED") + f" — {count}")
+    elif partial:
+        print(setup.yellow("? NOT FIXED") + f" — {count}: {who} did not fix {len(result.opinions)}")
+    else:
+        loop.undo(root, result.saved)
+        print(setup.red("✗ NOT FIXED") + f" — {count}: {result.reason}")
+        print("   files    back as they were")
+        print("   next     another AI: ruledrift config · more tries: ruledrift fix --tries 5")
+        return 1
+    for opinion in result.opinions:
+        where = ", ".join(f"{c.loc.file}:{c.loc.start_line}" for c in opinion.finding.locations)
+        print()
+        if opinion.kind == "NOT A PROBLEM":
+            print(setup.yellow(f"   ? {who} thinks this is not a problem") + f"  [{opinion.finding.rule}]")
+            print(f"     where    {where}")
+            print(f"     why      {opinion.why}")
+            print(f'     if so    add to ruledrift.toml: ignore = ["{opinion.finding.id}"]   (you decide, not the AI)')
+        else:
+            print(setup.red(f"   ✗ {who} cannot fix this") + f"  [{opinion.finding.rule}]")
+            print(f"     where    {where}")
+            print(f"     why      {opinion.why}")
+            print("     next     fix it by hand, then: ruledrift check")
+    if partial and not result.changed:
+        return 1
+    if partial:
+        print()
+    if not result.changed:
+        return 0
+    diff_path = (root / loop.OUT / loop.HTML).resolve()
+    try:
+        shown = str(diff_path.relative_to(Path.cwd()))
+    except ValueError:
+        shown = str(diff_path)
+    tests = result.steps[-1].tests
+    print("   changed  " + ", ".join(setup.link(root / name, name) for name in sorted(result.changed)))
+    print(f"   changes  {setup.link(diff_path, shown)}  (Ctrl+click to open)")
+    print(f"   tests    {tests}" if test else '   tests    not set  (ruledrift config test "pytest -q")')
+    keep = args.apply or mine.apply
+    if not keep and sys.stdin.isatty():
+        try:
+            keep = input("\nKeep the changes? [y/n] ").strip().lower() in ("y", "yes")
+        except (EOFError, KeyboardInterrupt):
+            keep = False
+    if keep:
+        print(setup.green("✓ kept") + " · undo: ruledrift fix --undo")
+    else:
+        loop.undo(root, result.saved)
+        print("undone · files are as before" + ("" if sys.stdin.isatty() else " · keep a fix with --apply"))
+    return 0 if result.fixed else 1
 
 
 def _write_utf8(*streams) -> None:

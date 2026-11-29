@@ -190,6 +190,59 @@ agent writes code -> ruledrift check . --base HEAD --format agent
 Hints are templates filled from the finding, so the loop stays reproducible.
 A snippet for `AGENTS.md` and a pre-commit hook: [docs/agent-integration.md](docs/agent-integration.md).
 
+### `ruledrift mcp`: a tool inside your AI agent
+
+```
+claude mcp add ruledrift -- ruledrift mcp        # Claude Code
+codex mcp add ruledrift -- ruledrift mcp         # Codex
+gemini mcp add ruledrift ruledrift mcp           # Gemini CLI
+```
+
+Cursor and others: an MCP server with command `ruledrift` and argument `mcp` (stdio).
+The agent gets two tools: `check(path, base?)` returns the verdict and every problem as data
+(copies with their code, what differs, how to fix), `explain(path, id)` one problem in detail.
+It fixes with its own access to the project and calls `check` again until PASSED; `ruledrift check`
+in CI still has the last word.
+
+### `ruledrift fix`: let a model fix it
+
+```
+ruledrift config        # once: pick your provider (and keys) in your own settings file
+ruledrift fix           # fix the project in this folder
+ruledrift fix portal.py # or the project this file is in
+```
+
+In a git project it fixes the problems your changes since the last commit brought in; when there
+are none, or with `--all`, every problem. Problems go to the model one at a time, worst first.
+A project with nothing to fix never reaches the model.
+
+The model only writes code; `ruledrift check` and the project tests decide. It edits the files in
+place, but saves each file before its first change (`ruledrift-out/fix-backup.json`, only touched
+files). The changes are written to `ruledrift-out/fix.diff`, then it asks whether to keep them;
+no means every file goes back. With `apply = yes` (or `--apply`) it keeps them without asking.
+A failed run, an error or Ctrl+C always puts every file back; `ruledrift fix --undo` undoes the
+last kept fix. It stops after `--tries` answers per problem (3) or when the same problem comes back.
+The model cannot change `ruledrift.toml` or anything that is not a source file.
+The model may also answer `NOT A PROBLEM: why` (the copies differ on purpose) or `CANNOT FIX: why`
+(a person has to decide). Then nothing is changed and the console shows the reason; to accept a
+finding, a person adds its id to `ignore` in `ruledrift.toml`. The model never does that itself.
+pytest commands run through `uv run --with pytest`, so pytest does not have to be installed.
+
+| `--provider` | How it signs in |
+|---|---|
+| `claude-cli`, `gemini-cli`, `codex-cli` | your own login in that command line tool, no key |
+| `anthropic`, `openai`, `gemini`, `deepseek` | `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `DEEPSEEK_API_KEY` |
+
+`ruledrift config` shows a menu: every AI with a green ✓ when it is connected or a red ✗ with
+the steps to connect it, and the settings `tries`, `apply`, `test`. Pick a number; a key you paste
+stays hidden. One command works too: `ruledrift config tries 5`, `ruledrift config apply yes`.
+`ruledrift config gemini-cli` switches in one command, `ruledrift config edit` opens the file
+`~/.config/ruledrift/fix.toml` (readable only by you, never in a project): `provider`, `tries`,
+`apply`, `test` and `[keys]`. An environment variable wins over a saved key.
+Flags override it for one run: `ruledrift fix --provider deepseek --apply`.
+Pick a model with `NAME:MODEL`, e.g. `openai:gpt-4.1`. The files sent to the provider are listed
+before each request. Tests: `--test "pytest -q"`; default is `test_command` from `experiment.toml`.
+
 ## Examples
 
 | Folder | Result |
