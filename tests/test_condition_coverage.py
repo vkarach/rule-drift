@@ -69,7 +69,7 @@ def test_new_forms_cache_hash_seeds_and_creation_order(tmp_path):
     assert finding["rule"] == "RD002"
     assert {f["loc"]["file"] for f in finding["locations"]} == {"portal.py", "api.py", "batch.py"}
     assert any("30" in d and "witness" in d for d in finding["difference"])
-    assert result["coverage"] == {"files_read": 4, "extracted": 5, "eligible": 3}
+    assert result["coverage"] == {"files_read": 4, "extracted": 4, "eligible": 3}  # `return result` is no condition
     assert any("unresolved return value" in s for s in result["analysis_notes"])
     sarif = json.loads((out / "report.sarif").read_bytes())["runs"][0]
     assert sarif["properties"]["coverage"] == result["coverage"]

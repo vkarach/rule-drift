@@ -655,7 +655,8 @@ def _synthesize_patch(
     helper_file = files_touched[0] if single_file else _choose_shared_module_relpath(files_touched, language, folder)
 
     body_expr = emit_code_expr(target_tree, language, var_to_param)
-    if body_expr is None:
+    typed = any(Path(rel).suffix in (".ts", ".mts", ".cts", ".tsx") for rel in files_touched)
+    if body_expr is None or typed:  # the generated helper is untyped JavaScript
         fallback_expr = render_tree(target_tree, human=True, names=var_to_param)
         helper_code = _format_helper_definition(helper_name, param_names or ["item"], fallback_expr, language)
         return helper_name, helper_file, helper_code.strip(), [], {}, "", "condition contains language-specific syntax; manual extraction advised"

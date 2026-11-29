@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import hashlib
 import re
-from difflib import SequenceMatcher
 from dataclasses import dataclass
 from itertools import permutations
 from typing import Iterable, Mapping, Sequence
@@ -90,6 +89,10 @@ _Alignment = tuple[tuple, tuple, dict[str, str], dict[str, str]]
 class _UnionFind:
     def __init__(self, n: int) -> None:
         self.parent = list(range(n))
+        self.members = [1] * n
+
+    def size(self, x: int) -> int:
+        return self.members[self.find(x)]
 
     def find(self, x: int) -> int:
         while self.parent[x] != x:
@@ -100,10 +103,9 @@ class _UnionFind:
     def union(self, a: int, b: int) -> None:
         ra, rb = self.find(a), self.find(b)
         if ra != rb:
-            if ra < rb:
-                self.parent[rb] = ra
-            else:
-                self.parent[ra] = rb
+            root, child = sorted((ra, rb))
+            self.parent[child] = root
+            self.members[root] += self.members[child]
 
 
 def _frag_sort_key(frag: Fragment) -> tuple[str, int, int, int, int, str]:
@@ -327,7 +329,8 @@ def _check_aligned_pair_drift(
         e1 = next(iter(only1))
         e2 = next(iter(only2))
         if e1[0] == "cmp" and e2[0] == "cmp" and e1[2] == e2[2]:
-            # Disjoint values mean separate dispatch cases, unless enough shared terms prove a copy
+            # Disjoint strings are separate dispatch cases, unless enough shared terms prove a copy
+            # (then drift: blocking for a near value, LOW for another word) or the value is near.
             disjoint_str_eq = (
                 len(shared) < min_shared_terms
                 and e1[1] == e2[1]
@@ -453,6 +456,7 @@ def _named_leaves(c: _EquivClass) -> frozenset[str]:
 
 
 _CONNECTIVES = frozenset({"and", "or", "not"})
+_LARGE_GROUP = 25
 _OPERATOR_SLOT = frozenset({"cmp", "predicate"})  # node[1] is an operator such as ">"
 
 
@@ -485,12 +489,112 @@ def _anchor_keys(tree: tuple) -> frozenset | None:
 
 
 def _likely_typo(first: str, second: str) -> bool:
+    """`"pending"` vs `"pendng"`: one slip in a long word; `"pending"` vs `"sending"` are two words."""
     if min(len(first), len(second)) < 5:
         return False
     letters = [re.sub(r"\d", "", text) for text in (first, second)]
-    if letters[0] == letters[1]:  # "item1" vs "item2" are numbered cases
+    if letters[0] == letters[1]:  # "item1" vs "item2" are numbered cases, not a slip
         return False
-    return SequenceMatcher(None, first, second).ratio() >= 0.85
+    return _edit_distance(first.lower(), second.lower(), 1) <= 1
+
+
+def _near_value(first: str, second: str) -> bool:
+    """In copies that share the rest of the rule: a slip, or other digits (`"SAVE10"` vs `"SAVE20"`)."""
+    letters = [re.sub(r"\d", "", text) for text in (first, second)]
+    return bool(letters[0]) and letters[0] == letters[1] or _likely_typo(first, second)
+
+
+_KEYBOARD = ("qwertyuiop", "asdfghjkl", "zxcvbnm")
+_NEAR_KEYS = {
+    key: {
+        other
+        for r, line in enumerate(_KEYBOARD) for c, other in enumerate(line)
+        if abs(r - row) <= 1 and abs(c - col) <= 1 and other != key
+    }
+    for row, keys in enumerate(_KEYBOARD) for col, key in enumerate(keys)
+}
+
+
+def _substitution(a: str, b: str) -> int:
+    # a slip hits a neighbouring key; `pending` vs `sending` are two words, not a typo
+    if a == b:
+        return 0
+    return 1 if b in _NEAR_KEYS.get(a, ()) else 3
+
+
+def _edit_distance(a: str, b: str, limit: int) -> int:
+    """Typo distance: insertions, deletions, swaps of neighbours (`pakced`) and slips to a nearby key."""
+    if abs(len(a) - len(b)) > limit:
+        return limit + 1
+    before, row = None, list(range(len(b) + 1))
+    for i in range(1, len(a) + 1):
+        current = [i] + [0] * len(b)
+        for j in range(1, len(b) + 1):
+            current[j] = min(row[j] + 1, current[j - 1] + 1, row[j - 1] + _substitution(a[i - 1], b[j - 1]))
+            if before is not None and i > 1 and j > 1 and a[i - 1] == b[j - 2] and a[i - 2] == b[j - 1]:
+                current[j] = min(current[j], before[j - 2] + 1)
+        if min(current) > limit:
+            return limit + 1
+        before, row = row, current
+    return row[-1]
+
+
+def _weak_edge(kind: str, detail) -> bool:
+    """Drift that may be a separate case: copies that differ only in a string that is another word."""
+    if kind != "comparison" or not isinstance(detail, tuple) or len(detail) != 2:
+        return False
+    first, second = detail
+    strings = [term[3] for term in (first, second)
+               if isinstance(term, tuple) and term[0] == "cmp" and term[3][0:2] == ("lit", "str")]
+    return len(strings) == 2 and not _near_value(strings[0][2], strings[1][2])
+
+
+# Fields and calls that inspect the shape of data rather than a business fact.
+_SHAPE_CALLS = frozenset({"isinstance", "issubclass", "callable", "hasattr", "len", "type", "id"})
+_SHAPE_FIELDS = frozenset({"type", "kind", "tag", "__class__", "length"})
+
+
+def _shape_only(tree) -> bool:
+    """`node.type == "if_statement"`, `isinstance(x, bytes)`, `len(state) == 2`: plumbing, not a rule."""
+    pending = [tree]
+    while pending:
+        node = pending.pop()
+        if not isinstance(node, tuple) or not node:
+            continue
+        tag = node[0]
+        if tag in ("and", "or", "not"):
+            pending.extend(node[1:])
+            continue
+        if tag == "null_test" or tag == "lit" or (isinstance(tag, str) and tag.startswith("$")):
+            continue
+        if tag in ("cmp", "predicate"):
+            pending.extend(node[2:])
+            continue
+        if tag in ("call", "optional_call") and isinstance(node[1], str) and node[1] in _SHAPE_CALLS:
+            continue
+        if tag in ("attr", "optional_attr") and node[2] in _SHAPE_FIELDS:
+            continue
+        return False
+    return True
+
+
+_LOCAL_LEAF = re.compile(r"^[\w\s<>=!%+\-*/]+$")
+
+
+def _context_only(frags: Sequence[Fragment]) -> bool:
+    """Copies whose own tests are different single locals (`lineno > 0` / `tono > 0`) under the same ifs."""
+    texts = {f.text for f in frags}
+    if len(texts) < 2:
+        return False
+    for text in texts:
+        leaf = text.strip()
+        if not _LOCAL_LEAF.match(leaf) or re.search(r"\b(and|or)\b|&&|\|\|", leaf):
+            return False
+    return True
+
+
+_COMPARISON_METHODS = frozenset({"__eq__", "__ne__", "__lt__", "__le__", "__gt__", "__ge__"})
+_ONE_FUNCTION_LINES = 100
 
 
 def _pair_drift(
@@ -549,17 +653,19 @@ def _sites(items: Iterable[_NormItem], limit: int = 3) -> str:
     return f"{shown} +{len(locs) - limit} more" if len(locs) > limit else shown
 
 
+def _term_index(items: Sequence[_NormItem]) -> dict[str, set[int]]:
+    index: dict[str, set[int]] = {}
+    for position, item in enumerate(items):
+        for term in _conjunctive_terms(item.norm_tree):
+            index.setdefault(render_tree(term, human=True), set()).add(position)
+    return index
+
+
 def _copies_on_each_side(
-    items: Sequence[_NormItem], first: tuple, second: tuple,
+    items: Sequence[_NormItem], index: Mapping[str, set[int]], first: tuple, second: tuple,
 ) -> tuple[list[_NormItem], list[_NormItem]]:
-    keys = render_tree(first, human=True), render_tree(second, human=True)
-    sides: tuple[list[_NormItem], list[_NormItem]] = ([], [])
-    for item in items:
-        shown = {render_tree(term, human=True) for term in _conjunctive_terms(item.norm_tree)}
-        has_first, has_second = (key in shown for key in keys)
-        if has_first != has_second:
-            sides[has_second].append(item)
-    return sides
+    near, far = (index.get(render_tree(term, human=True), set()) for term in (first, second))
+    return [items[i] for i in sorted(near - far)], [items[i] for i in sorted(far - near)]
 
 
 def _stable_finding_id(group_keys: Iterable[str]) -> str:
@@ -578,15 +684,20 @@ def _rule_sites(items: Iterable[_NormItem]) -> list[_NormItem]:
     kept = [m for m in items if m.fragment.decision != "loop" or stated - {home(m)}]
     # sibling asserts differ only in local names, which normalization erases
     asserts = {home(m): m for m in kept if m.fragment.decision == "assert"}
-    return [m for m in kept if m.fragment.decision != "assert" or asserts[home(m)] is m]
+    kept = [m for m in kept if m.fragment.decision != "assert" or asserts[home(m)] is m]
+    # a condition and a narrower part of itself are one site, not two copies
+    return [m for m in kept if not any(
+        m.fragment.symbol and home(o) == home(m) and _covers(o.fragment, m.fragment)
+        and not _covers(m.fragment, o.fragment) for o in kept)]
+
+
+def _covers(outer: Fragment, inner: Fragment) -> bool:
+    return outer.loc.start_line <= inner.loc.start_line and inner.loc.end_line <= outer.loc.end_line
 
 
 def _built_on_each_other(left: _EquivClass, right: _EquivClass) -> bool:
-    def covers(outer: Fragment, inner: Fragment) -> bool:
-        return outer.loc.start_line <= inner.loc.start_line and inner.loc.end_line <= outer.loc.end_line
-
     return any(
-        a.symbol and (a.loc.file, a.symbol) == (b.loc.file, b.symbol) and (covers(a, b) or covers(b, a))
+        a.symbol and (a.loc.file, a.symbol) == (b.loc.file, b.symbol) and (_covers(a, b) or _covers(b, a))
         for a in (m.fragment for m in left.members)
         for b in (m.fragment for m in right.members)
     )
@@ -608,6 +719,8 @@ def detect(
     # copied rule that lost a term (`if (!o.ready) return false;` next to two full copies).
     partial: set[Fragment] = set()
     for frag in fragments:
+        if frag.symbol in _COMPARISON_METHODS:
+            continue  # `__lt__` and `__le__` compare the same fields with different operators by design
         try:
             norm_tree, names = normalize_with_names(frag)
             if not norm_tree:
@@ -693,6 +806,9 @@ def detect(
         for j in range(i + 1, len(classes)):
             if classes[i].language != classes[j].language:
                 continue
+            # in a large family a pair already connected adds no copy, only quadratic report lines
+            if uf.find(i) == uf.find(j) and uf.size(i) > _LARGE_GROUP:
+                continue
             left, right = classes[i], classes[j]
             shared_history = bool(prior_groups and prior_groups[i] & prior_groups[j])
             # every drift kind needs a shared term, so trees naming nothing in common are skipped
@@ -744,7 +860,7 @@ def detect(
             if drift is not None:
                 uf.union(i, j)
                 # copies that matched in the base revision drifted, whatever the new number
-                if not shared_history and _other_threshold(drift[0], drift[1]):
+                if (not shared_history and _other_threshold(drift[0], drift[1])) or _weak_edge(drift[0], drift[1]):
                     weak_edges.add((i, j))
                 edge_diffs[(i, j)] = (drift[0], drift[1], drift[2])
                 edge_pairs[(i, j)] = (drift[3], drift[4], drift[5], drift[6])
@@ -780,6 +896,16 @@ def detect(
         edits_required = len(distinct_sites)
         if edits_required < 2:
             continue
+        tracked = bool(previous) and any(f in previous for f in frags)
+        # Branches of one function that differ only in a local (`if spaces:` / `if tabs:`) look
+        # equal once locals become placeholders; like drift between branches, they are not copies.
+        home = {(f.loc.file, f.symbol) for f in frags}
+        # a symbol is a bare name: two classes in one file may both have `get_tokens`, so the
+        # sites must also be close to count as one function
+        lines = [f.loc.start_line for f in frags]
+        one_function = len(home) == 1 and next(iter(home))[1] and max(lines) - min(lines) <= _ONE_FUNCTION_LINES
+        if not tracked and ((one_function and len({f.text for f in frags}) > 1) or _context_only(frags)):
+            continue
 
         is_drift = len(comp_indices) > 1
 
@@ -791,6 +917,7 @@ def detect(
             headlines: dict[str, str] = {}
             witnesses: set[str] = set()
             comparisons: dict[tuple[str, str], tuple[list[_NormItem], list[_NormItem]]] = {}
+            term_index = _term_index(comp_items)
             for (i, j), (kind, detail, witness) in sorted(edge_diffs.items()):
                 if not (i in comp_set and j in comp_set):
                     continue
@@ -827,7 +954,8 @@ def detect(
                         (_show(first, names, num_formats), _show(second, names, num_formats)),
                         ([], []),
                     )
-                    for side, pair, found in zip(sides, (near, far), _copies_on_each_side(comp_items, first, second)):
+                    both = _copies_on_each_side(comp_items, term_index, first, second)
+                    for side, pair, found in zip(sides, (near, far), both):
                         side.extend((*pair, *found))
                 else:
                     ends = sorted(
@@ -849,8 +977,10 @@ def detect(
         rule = "RD002" if is_drift else "RD001"
         finding_risk = risk_mod.for_rule(rule)
         comp_edges = [edge for edge in edge_diffs if edge[0] in comp_indices and edge[1] in comp_indices]
-        # Reported, but not blocking: copies that differ only in a clearly different threshold
-        if is_drift and comp_edges and all(edge in weak_edges for edge in comp_edges):
+        # Reported, but not blocking: copies that differ only in another word, and checks of
+        # data shape (types, lengths, None) rather than of a business fact.
+        if (is_drift and comp_edges and all(edge in weak_edges for edge in comp_edges)) or all(
+                _shape_only(classes[idx].tree) for idx in comp_indices):
             finding_risk = "LOW"
         finding_id = _stable_finding_id(group_keys)
         ignored = finding_id in ignored_ids

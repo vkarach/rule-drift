@@ -106,8 +106,6 @@ def test_getattr_with_another_meaning_is_not_a_field(tmp_path, name, text):
     "    if not o.paid:\n        return False\n    elif o.hold:\n        return False\n    return True",
     "    if not o.paid:\n        return False\n    elif o.hold:\n        return False\n"
     "    if o.x:\n        return False\n    return True",
-    "    assert o.paid and not o.hold",
-    "    while o.paid and not o.hold:\n        o.step()",
     "    return bool(o.paid and not o.hold)",
     "    return getattr(o, 'paid') and not o.hold",
 ])
@@ -133,9 +131,16 @@ def test_loop_mechanics_and_sibling_asserts_are_not_copies(tmp_path, text):
     assert (code, rules(report)) == (0, [])
 
 
-def test_the_same_assert_in_two_functions_is_a_copy(tmp_path):
-    code, report = check(tmp_path, {"a.py": pair("    assert o.paid and not o.hold", "    assert o.paid and not o.hold")})
-    assert (code, rules(report)) == (1, ["RD001"])
+@pytest.mark.parametrize("body", [
+    "    while i < len(xs) and xs[i].ok:\n        i += 1\n    return i",
+    "    assert o.con is not None and o.open\n    return o.con",
+    "    assert o.paid and not o.hold",
+])
+def test_loop_bounds_and_invariants_are_not_rules(tmp_path, body):
+    """On real code `while` and `assert` hold loop bounds and invariants, not copied rules."""
+    text = f"def f1(o, xs, i=0):\n{body}\n\n\ndef f2(o, xs, i=0):\n{body}\n"
+    code, _ = check(tmp_path, {"a.py": text})
+    assert code == 0
 
 
 def test_elif_chain_with_different_outcomes_is_not_a_guard_group(tmp_path):

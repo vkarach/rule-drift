@@ -97,6 +97,12 @@ terminal or `NO_COLOR` is set.
 | RD002 | HIGH | copies of a condition no longer match, for example one copy misses `label` |
 | RD003 | MEDIUM | the patch adds another copy of an existing condition (only with `--base`) |
 
+A finding whose evidence may be a separate case is reported with risk LOW, which does not block with the
+default `fail_on = "MEDIUM"`: copies that differ only in a string that is another word (`"paid"` vs
+`"refunded"`), and copies of checks on the shape of data (`isinstance`, `len(...) == 2`, `node.type == ...`)
+rather than on a business field. A slip (`"pending"` vs `"pendng"`) or other digits (`"SAVE10"` vs
+`"SAVE20"`) in a copy stays HIGH.
+
 Copies are matched after normalization, so renamed variables (`o`, `order`, `req`), reordered terms
 and De Morgan forms count as the same rule. For drift, the report names the copy that differs and
 gives a concrete input on which the copies disagree:
@@ -115,7 +121,7 @@ gives a concrete input on which the copies disagree:
 ## Commands
 
 ```
-ruledrift check <path> [--base <rev>] [--format text|agent] [-v] [--experiment] [--verify-repro] [--no-cache] [--config <file>] [--out <dir>]
+ruledrift check <path> [--base <rev>] [--format text|agent] [-v] [--experiment] [--experiment-env <NAME>] [--verify-repro] [--no-cache] [--config <file>] [--out <dir>]
 ruledrift compare <path_a> <path_b> [--verify-repro] [--out <dir>]
 ```
 
@@ -124,6 +130,7 @@ ruledrift compare <path_a> <path_b> [--verify-repro] [--out <dir>]
 | `--base main` | judge only what the patch changed since `main`, including uncommitted and untracked files; older findings are listed apart and do not block |
 | `--format agent` | compact output for coding agents, see [docs/agent-integration.md](docs/agent-integration.md) |
 | `--experiment` | apply a new requirement from `experiment.toml` to one copy, then to every copy, in a temporary copy of the project, and run the probes: shows which paths one edit misses |
+| `--experiment-env NAME` | project code started by the experiment sees only basic system variables such as `PATH`, `HOME` and `TEMP`; name each further variable it needs, once per option |
 | `--verify-repro` | run a second time in a fresh process, compare `report.json` byte by byte and print its SHA-256 |
 | `--no-cache` | parse every file again (by default unchanged files are reused) |
 | `-v`, `--verbose` | add code statistics (files, lines, functions, classes, loops, branches, variables, calls), conditions found and compared, analysis limits and cache use |
@@ -220,25 +227,44 @@ Runs every example and odd inputs — empty folder, syntax error, a file not in 
 file, a bad config, git with `--base` — and compares exit codes and output with the expected ones.
 The odd inputs are created in a temporary folder. Exit 0 means all 58 cases behave as expected.
 
+```
+uv run python tools/corpus.py [--seed N]       # ~540 generated projects, correct code and copies
+uv run python tools/real_code.py               # real libraries against hand-checked labels
+```
+
+Synthetic projects are written from the same idea of code as the tool, so they cannot show how it
+behaves on code nobody wrote for it. `tools/real_code.py` runs RuleDrift on the pinned third-party
+packages (colorama, iniconfig, packaging, pathspec, pluggy, pygments; coverage and crapper with
+`--group metrics`) and compares every finding with a label a person gave it in
+`tests/golden/real_code.json`: true, partial, debatable or noise. It prints the precision of all
+findings and of the blocking ones. `tests/test_real_code.py` fails on a finding without a label and
+when precision drops; `tests/test_determinism.py` reruns with other hash seeds, folders, file
+orders, the cache and in one process, and compares every output byte for byte.
+
 ## How it works
 
-1. tree-sitter parses Python and JavaScript; a file with a syntax error is still analysed where possible.
+1. tree-sitter parses Python, JavaScript and TypeScript; a file with a syntax error is still analysed where possible.
 2. The adapters extract predicates from supported returns, lambdas, arrow functions and guards.
    In Python they also follow action branches, comprehension filters, returned predicate fields,
-   `if`/`elif` guard chains, `assert` and `while`. A `while` condition counts only as a copy of a
-   rule written in another function. In JavaScript they also follow `if`/`else` that returns
+   `if`/`elif` guard chains, `bool(x)` and `getattr(o, "x")`. In JavaScript they also follow `if`/`else` that returns
    `true`/`false`, conditional (`?:`) returns and action branches.
    A condition with more than 10 negations in a row (`not not ...`, `!!...`) or nested too deeply
    is reported as `critical` and skipped; the rest of the project is still checked.
+   Not conditions, so left out: loop conditions and `assert` (loop bounds and invariants), returned
+   values (`return list(x)`, `return ".".join(parts)`, `return name or ""`, `return ERR`, a returned
+   local whose value is unknown, `return NotImplemented`) and the bodies of `__eq__`, `__lt__`, ...
 3. Each condition is normalized: names become placeholders, terms are put in a fixed order,
    negations are pushed down.
 4. Equal conditions form a group (RD001); copies that share most terms but differ are checked
-   for drift (RD002).
+   for drift (RD002). Branches of one function that differ only in a local (`if spaces:` /
+   `if tabs:`), and copies whose own tests are different single locals under the same ifs, are not
+   copies.
 5. Risk and the verdict come from the rules and `fail_on`; the report is written as text, JSON and SARIF.
 
 ## Limitations
 
-- Python and JavaScript only (`.py`, `.js`, `.mjs`, `.cjs`, `.jsx`); TypeScript is not parsed.
+- Python, JavaScript and TypeScript only (`.py`, `.js`, `.mjs`, `.cjs`, `.jsx`, `.ts`, `.mts`, `.cts`,
+  `.tsx`). TypeScript is read like JavaScript, types are ignored and both are compared with each other.
 - Python extracts action branches, conditional returns, single-loop comprehension filters,
   explicit predicates in returned dictionaries, and adjacent local predicate assignments.
   Earlier branches, enclosing tests and consecutive exit guards contribute to the path.

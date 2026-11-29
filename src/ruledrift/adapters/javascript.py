@@ -19,6 +19,7 @@ _FUNCTIONS = frozenset({
 _CHAIN_NODES = {"call_expression", "member_expression", "subscript_expression"}
 _CONDITION_NODES = _CHAIN_NODES | {"identifier"}
 _PATTERNS = {"array_pattern", "formal_parameters", "object_pattern", "rest_pattern"}
+_TYPED_PARAMETERS = frozenset({"required_parameter", "optional_parameter"})
 _LOGICAL = {"&&": "and", "||": "or"}
 _COMPARISONS = {"===": "==", "!==": "!=", "<": "<", "<=": "<=", ">": ">", ">=": ">="}
 _PREDICATES = {"==", "!=", "in", "instanceof"}
@@ -62,7 +63,7 @@ def extract(file: str, tree: Tree, source: bytes, notes: list[str] | None = None
             if switch is False:
                 continue
             found: list[_Predicate] = []
-            if (chain := exit_chain(node, source, chained, _refusal, _guard, _succeeds)) is not None:
+            if (chain := exit_chain(node, source, chained, _refusal, _guard, _succeeds, _defines, {})) is not None:
                 found.append((chain, "reject", ""))
             found.extend(_own_predicates(node, source, grouped_guards, switch))
             if not found and node not in chained and notes is not None:
@@ -97,10 +98,13 @@ def _negated(node: Node) -> Node | None:
 def _own_predicates(
     node: Node, source: bytes, grouped_guards: set[Node], switch: tuple[Node, Node] | None,
 ) -> list[_Predicate]:
-    if (group := guard_group(node, source, grouped_guards, _guard)) is not None:
+    if (group := guard_group(node, source, grouped_guards, _guard, _defines, {})) is not None:
         # `case X: if (bad) return false; return true;` accepts exactly when X holds and no guard fires.
-        accepted = switch is not None and group[1] == "false" and _returns_true_next(group[0][-1])
-        return [(group[0], "accept" if group[1] == "true" else "reject", _ACCEPTED_CASE if accepted else "")]
+        def accepted(expressions: list[Node]) -> bool:
+            return switch is not None and group[1] == "false" and _returns_true_next(expressions[-1])
+
+        return [(expressions, "accept" if group[1] == "true" else "reject", _ACCEPTED_CASE if accepted(expressions) else "")
+                for expressions in group[0]]
     header = node.child_by_field_name("condition")
     condition = _first_child(header) if header is not None else None
     if condition is None or node.has_error:
@@ -252,6 +256,20 @@ def _fragment(
 
 def _first_child(node: Node) -> Node | None:
     return next((child for child in node.named_children if not child.is_extra), None)
+
+
+def _defines(statement: Node, source: bytes) -> tuple[tuple[str, ...], Node] | None:
+    # only `const` values are substituted into conditions, so only they may sit between guards
+    kind = statement.child_by_field_name("kind") if statement.type == "lexical_declaration" else None
+    if kind is None or kind.type != "const" or statement.has_error:
+        return None
+    declarators = [child for child in statement.named_children if child.type == "variable_declarator"]
+    if len(declarators) != 1:
+        return None
+    name, value = declarators[0].child_by_field_name("name"), declarators[0].child_by_field_name("value")
+    if name is None or value is None:
+        return None
+    return tuple(_bound_names(name, source)), value
 
 
 def _guard(node: Node, source: bytes) -> tuple[Node, str | tuple] | None:
@@ -535,6 +553,8 @@ def _bound_names(node: Node | None, source: bytes) -> Iterator[str]:
         return
     if node.type in {"identifier", "shorthand_property_identifier_pattern"}:
         yield _text(node, source)
+    elif node.type in _TYPED_PARAMETERS:
+        yield from _bound_names(node.child_by_field_name("pattern"), source)
     elif node.type in {"assignment_pattern", "object_assignment_pattern"}:
         yield from _bound_names(node.child_by_field_name("left"), source)
     elif node.type == "pair_pattern":
@@ -551,11 +571,12 @@ def _parameter_properties(scope: Node, source: bytes) -> dict[str, str]:
         return properties
     for index, parameter in enumerate(child for child in parameters.named_children if not child.is_extra):
         path = f"parameter[{index}]"
-        if parameter.type == "assignment_pattern":
-            default = parameter.child_by_field_name("right")
+        if parameter.type == "assignment_pattern" or parameter.type in _TYPED_PARAMETERS:
+            typed = parameter.type in _TYPED_PARAMETERS
+            default = parameter.child_by_field_name("value" if typed else "right")
             if default is not None:
                 path += f"={syntax_tokens(default, source)!r}"
-            parameter = parameter.child_by_field_name("left")
+            parameter = parameter.child_by_field_name("pattern" if typed else "left")
         if parameter is not None:
             properties.update(_object_properties(parameter, path, source))
     return properties

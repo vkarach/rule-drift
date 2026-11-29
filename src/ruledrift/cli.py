@@ -27,6 +27,8 @@ def main(argv: list[str] | None = None) -> int:
     check.add_argument("--verify-repro", action="store_true", help="run twice without the cache and compare report.json")
     check.add_argument("--experiment", action="store_true",
                        help="run the project tests and probes from experiment.toml in a temporary copy")
+    check.add_argument("--experiment-env", metavar="NAME", action="append", default=[],
+                       help="also give the experiment this environment variable (repeatable)")
     check.add_argument("--format", choices=["text", "agent"], default="text", help="console output style")
     check.add_argument("-v", "--verbose", action="store_true",
                        help="add code statistics, analysis limits, version and cache lines")
@@ -46,7 +48,7 @@ def main(argv: list[str] | None = None) -> int:
         cache = None if args.no_cache or args.verify_repro else Cache(project_dir(args.path), cfg)
         report = pipeline.run(args.path, cfg, args.base, cache, _cannot_read, headlines)
         if args.experiment:  # runs project code, so only on request
-            report.experiment = run_experiment(args.path, report.findings)
+            report.experiment = run_experiment(args.path, report.findings, args.experiment_env)
         if cache:
             _save(cache)
         report_file = args.out / "report.json"
@@ -112,6 +114,7 @@ def _rerun_args(args: argparse.Namespace) -> list[str]:
     extra = ["--config", str(args.config)] if args.config else []
     extra += [f"--base={args.base}"] if args.base else []
     extra += ["--experiment"] if args.experiment else []
+    extra += [f"--experiment-env={name}" for name in args.experiment_env]
     return [str(args.path), "--no-cache", *extra]
 
 

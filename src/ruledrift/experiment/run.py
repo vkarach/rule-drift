@@ -17,7 +17,7 @@ class _Stop(Exception):
     pass
 
 
-def run_experiment(root: Path, findings: Sequence[Finding]) -> Experiment:
+def run_experiment(root: Path, findings: Sequence[Finding], passed: Sequence[str] = ()) -> Experiment:
     folder = project_dir(root)
     spec = load(folder)
     if spec is None:
@@ -25,26 +25,28 @@ def run_experiment(root: Path, findings: Sequence[Finding]) -> Experiment:
     started = Experiment(target=f"{spec.file}:{spec.symbol}", attribute=spec.attribute)
     try:
         with temporary_copy(folder) as copy:
-            return _steps(copy, spec, findings, started)
+            return _steps(copy, spec, findings, started, passed)
     except (_Stop, PatchError) as exc:
         return replace(started, error=str(exc))
     except OSError:  # the message would contain the random folder name
         return replace(started, error="could not prepare the temporary copy of the project")
 
 
-def _steps(copy: Path, spec: Spec, findings: Sequence[Finding], result: Experiment) -> Experiment:
+def _steps(
+    copy: Path, spec: Spec, findings: Sequence[Finding], result: Experiment, passed: Sequence[str],
+) -> Experiment:
     target = _target(copy, spec)
     group = next((f.locations for f in findings if any(_same(target, c) for c in f.locations)), (target,))
     sources = {c.loc.file: _read(copy, c.loc.file) for c in group}
     one = patch_files(sources, [target], spec.attribute)
     every = patch_files(sources, group, spec.attribute)
-    _check_syntax({c.loc.file: c.language for c in group}, sources, one.patched_files, every.patched_files)
+    _check_syntax(sources, one.patched_files, every.patched_files)
 
     def tests() -> RunResult:
-        return run(spec.test_command, copy, spec.timeout)
+        return run(spec.test_command, copy, spec.timeout, passed)
 
     def probes(names: Sequence[str]) -> dict[str, RunResult]:
-        return {name: run(command, copy, spec.timeout) for name, command in spec.probes if name in names}
+        return {name: run(command, copy, spec.timeout, passed) for name, command in spec.probes if name in names}
 
     for _ in range(2):
         existing = tests()
@@ -106,9 +108,9 @@ def _read(copy: Path, file: str) -> str:
         raise _Stop(f"file is not UTF-8: {file}") from None
 
 
-def _check_syntax(languages: dict[str, str], sources: dict[str, str], *patched: dict[str, str]) -> None:
+def _check_syntax(sources: dict[str, str], *patched: dict[str, str]) -> None:
     def broken(file: str, text: str) -> bool:
-        return parse(languages[file], text.encode("utf-8")).root_node.has_error
+        return parse(EXTENSIONS[Path(file).suffix], text.encode("utf-8")).root_node.has_error
 
     for files in patched:
         for file, text in files.items():
