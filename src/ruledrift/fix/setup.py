@@ -153,20 +153,9 @@ def _connect(name: str) -> bool:
         tool = providers.CLIS[name][0]
         login = providers.LOGIN[tool]
         if text == "not installed":
-            install = _HOW[name]
-            needs = install.split()[0]  # npm or curl
-            if tty and shutil.which(needs) and input(f"{tool} is not installed. Install it now with `{install}`? "
-                                                     "(Enter = yes, n = later): ").strip().lower() not in ("n", "no"):
-                subprocess.run(install, shell=True)  # a fixed command from CHOICES, never user input
-            if shutil.which(tool) is None:
-                print(red(f"✗ {label} is not connected: the {tool} program is not installed. Do this:\n"
-                          f"  1. install it:  {install}" + ("" if shutil.which(needs) else f"   (needs {needs})")
-                          + f"\n  2. sign in:     {login}\n  3. run again:   ruledrift config"))
-                return False
-            text = "not signed in" if not providers.signed_in(name) else "signed in"
-            if text == "signed in":
-                print(green(f"✓ {label} is ready. Now run: ruledrift fix"))
-                return True
+            print(red(f"✗ {label} is not connected: the {tool} program is not installed. Do this:\n"
+                      f"  1. install it:  {_HOW[name]}\n  2. sign in:     {login}\n  3. run again:   ruledrift config"))
+            return False
         if tty and input(f"Not signed in to {tool}. Sign in now? (Enter = yes, n = later): ").strip().lower() not in ("n", "no"):
             if tool == "gemini":
                 print("Gemini opens: choose 'Login with Google', finish in the browser, then type /quit")
