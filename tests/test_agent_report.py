@@ -65,3 +65,15 @@ def test_output_is_identical_on_two_runs(tmp_path, capsys):
     first = capsys.readouterr().out
     _check(PATCH_B_DIR, tmp_path)
     assert capsys.readouterr().out == first
+
+
+def test_gate_line_marks_blocking_finding():
+    f = Finding("x", "RD002", "HIGH", tuple(PATCH_B))
+    out = to_agent(Report("0.1.0", "0" * 64, "1" * 64, "HIGH", [f]), fail_on="MEDIUM")
+    assert "  gate: blocks\n" in out
+
+
+def test_gate_line_below_limit():
+    f = Finding("x", "RD001", "LOW", tuple(PATCH_B))
+    out = to_agent(Report("0.1.0", "0" * 64, "1" * 64, "LOW", [f]), fail_on="MEDIUM")
+    assert "  gate: below MEDIUM\n" in out
