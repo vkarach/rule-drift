@@ -113,3 +113,12 @@ def test_chains_with_different_answers_are_not_rewritten_into_one_branch(tmp_pat
 
     assert advice.unified_diff == ""
     assert "answer differently" in advice.advisory_note
+
+
+def test_a_chain_in_an_anonymous_callback_is_not_compared_with_its_own_guards(tmp_path):
+    code = ("export function wire(input) {\n  input.on(\"keydown\", (ev) => {\n"
+            "    if (ev.key !== \"Enter\" || ev.shiftKey || ev.isComposing) return;\n"
+            "    if (!matchMedia(\"(pointer: fine)\").matches) return;\n    send();\n  });\n}\n")
+    (tmp_path / "a.js").write_text(code, encoding="utf-8")
+
+    assert pipeline.run(tmp_path, config.load(tmp_path)).findings == []

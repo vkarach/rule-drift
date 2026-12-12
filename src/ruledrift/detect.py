@@ -874,7 +874,7 @@ def _covers(outer: Fragment, inner: Fragment) -> bool:
 
 def _built_on_each_other(left: _EquivClass, right: _EquivClass) -> bool:
     return any(
-        a.symbol and (a.loc.file, a.symbol) == (b.loc.file, b.symbol) and (_covers(a, b) or _covers(b, a))
+        (a.loc.file, a.symbol) == (b.loc.file, b.symbol) and (_covers(a, b) or _covers(b, a))
         for a in (m.fragment for m in left.members)
         for b in (m.fragment for m in right.members)
     )
